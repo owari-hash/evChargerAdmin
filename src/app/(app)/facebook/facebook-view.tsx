@@ -1,0 +1,789 @@
+'use client';
+
+import * as React from 'react';
+import useSWR from 'swr';
+import { toast } from 'sonner';
+import {
+  Bot,
+  CheckCircle2,
+  Download,
+  ExternalLink,
+  Image as ImageIcon,
+  RefreshCw,
+  Send,
+  Settings,
+  Share2,
+  Sparkles,
+  Trash2,
+  Workflow,
+} from 'lucide-react';
+import { api, apiUrl, fetcher } from '@/lib/client';
+import { formatDateTime } from '@/lib/format';
+import { StatCard, StatGrid } from '@/components/stat-card';
+import { Badge, Button, Card, CardBody, CardHeader, Field, Input, Select } from '@/components/ui/primitives';
+import { Tabs, TabCount } from '@/components/ui/tabs';
+import {
+  Table,
+  TableEmpty,
+  TableLoading,
+  TableWrap,
+  TBody,
+  TD,
+  TH,
+  THead,
+  TR,
+} from '@/components/ui/table';
+
+interface FacebookConfigDto {
+  id: string;
+  pageId: string;
+  pageName: string;
+  n8nWebhookUrl: string;
+  n8nSecret: string;
+  autoPostEnabled: boolean;
+  scheduleMode: 'OFF' | 'DAILY' | 'WEEKLY';
+  scheduleHour: number;
+  defaultTone: string;
+  brandContext: string;
+  lastPublishedAt?: string;
+}
+
+interface ConfigResponse {
+  config: FacebookConfigDto;
+  hasPageToken: boolean;
+  hasGeminiKey: boolean;
+}
+
+interface FacebookPostItem {
+  id: string;
+  topic: string;
+  prompt?: string;
+  caption: string;
+  imageUrl?: string;
+  status: 'DRAFT' | 'SCHEDULED' | 'PUBLISHED' | 'FAILED';
+  source: 'ADMIN_GEMINI' | 'N8N';
+  fbPostId?: string;
+  fbPermalink?: string;
+  error?: string;
+  publishedAt?: string;
+  createdAt: string;
+  createdBy?: string;
+}
+
+const TOPIC_PRESETS = [
+  'Шөнийн хямдралтай цэнэглэлтийн тариф (00:00–06:00)',
+  'Eplug 120kW+ хурдан цэнэглэгчийн давуу тал ба байршил',
+  'Цахилгаан машины батерейг зөв арчлах 3 зөвлөгөө',
+  'QPay болон Toki ашиглан хялбар цэнэглэх заавар',
+  'Өвлийн улиралд цахилгаан машин цэнэглэхэд анхаарах зүйлс',
+];
+
+export function FacebookView() {
+  const [tab, setTab] = React.useState<'studio' | 'history' | 'settings'>('studio');
+  const [busy, setBusy] = React.useState<string | null>(null);
+
+  // Studio state
+  const [topic, setTopic] = React.useState(TOPIC_PRESETS[0]);
+  const [customPrompt, setCustomPrompt] = React.useState('');
+  const [tone, setTone] = React.useState<'friendly' | 'professional' | 'promo'>('friendly');
+  const [generateImage, setGenerateImage] = React.useState(true);
+  const [activeDraft, setActiveDraft] = React.useState<FacebookPostItem | null>(null);
+  const [draftCaption, setDraftCaption] = React.useState('');
+
+  // Config state
+  const [pageId, setPageId] = React.useState('');
+  const [pageName, setPageName] = React.useState('Eplug.mn');
+  const [pageAccessToken, setPageAccessToken] = React.useState('');
+  const [geminiApiKey, setGeminiApiKey] = React.useState('');
+  const [n8nWebhookUrl, setN8nWebhookUrl] = React.useState('');
+  const [n8nSecret, setN8nSecret] = React.useState('');
+  const [brandContext, setBrandContext] = React.useState('');
+
+  const { data: cfgData, mutate: mutateCfg } = useSWR<ConfigResponse>(
+    apiUrl('facebook/config'),
+    fetcher,
+  );
+  const { data: postsData, mutate: mutatePosts } = useSWR<{ items: FacebookPostItem[] }>(
+    apiUrl('facebook/posts'),
+    fetcher,
+  );
+
+  React.useEffect(() => {
+    if (!cfgData?.config) return;
+    const c = cfgData.config;
+    setPageId(c.pageId || '');
+    setPageName(c.pageName || 'Eplug.mn');
+    setN8nWebhookUrl(c.n8nWebhookUrl || '');
+    setN8nSecret(c.n8nSecret || '');
+    setBrandContext(c.brandContext || '');
+  }, [cfgData]);
+
+  const posts = postsData?.items ?? [];
+  const publishedCount = posts.filter((p) => p.status === 'PUBLISHED').length;
+
+  async function runAction(key: string, fn: () => Promise<void>) {
+    setBusy(key);
+    try {
+      await fn();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Алдаа гарлаа');
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleGenerate(e: React.FormEvent) {
+    e.preventDefault();
+    await runAction('generate', async () => {
+      const res = await api.post<{ post: FacebookPostItem }>('facebook/generate', {
+        topic: topic.trim(),
+        customPrompt: customPrompt.trim() || undefined,
+        tone,
+        generateImage,
+      });
+      setActiveDraft(res.post);
+      setDraftCaption(res.post.caption);
+      toast.success('Gemini AI пост ба зураг бэлэн боллоо');
+      await mutatePosts();
+    });
+  }
+
+  async function handleSaveDraftCaption() {
+    if (!activeDraft) return;
+    await runAction('save-caption', async () => {
+      const res = await api.patch<{ post: FacebookPostItem }>(
+        `facebook/posts/${activeDraft.id}`,
+        { caption: draftCaption },
+      );
+      setActiveDraft(res.post);
+      toast.success('Текст хадгалагдлаа');
+      await mutatePosts();
+    });
+  }
+
+  async function handleRegenerateImage(postId: string) {
+    await runAction(`regen-${postId}`, async () => {
+      const res = await api.post<{ post: FacebookPostItem }>(
+        `facebook/posts/${postId}/regenerate-image`,
+        {},
+      );
+      if (activeDraft?.id === postId) setActiveDraft(res.post);
+      toast.success('Шинэ AI зураг үүсгэгдлээ');
+      await mutatePosts();
+    });
+  }
+
+  async function handlePublish(postId: string) {
+    await runAction(`pub-${postId}`, async () => {
+      // Save edited caption first if publishing active draft
+      if (activeDraft?.id === postId && draftCaption !== activeDraft.caption) {
+        await api.patch(`facebook/posts/${postId}`, { caption: draftCaption });
+      }
+      const res = await api.post<{ post: FacebookPostItem }>(`facebook/posts/${postId}/publish`, {});
+      if (activeDraft?.id === postId) setActiveDraft(res.post);
+      toast.success('Facebook Page рүү амжилттай нийтлэгдлээ');
+      await mutatePosts();
+      await mutateCfg();
+    });
+  }
+
+  async function handleSendN8n(postId: string) {
+    await runAction(`n8n-${postId}`, async () => {
+      await api.post(`facebook/posts/${postId}/send-n8n`, {});
+      toast.success('n8n Webhook рүү амжилттай илгээгдлээ');
+    });
+  }
+
+  async function handleDelete(postId: string) {
+    await runAction(`del-${postId}`, async () => {
+      await api.del(`facebook/posts/${postId}`);
+      if (activeDraft?.id === postId) {
+        setActiveDraft(null);
+        setDraftCaption('');
+      }
+      toast.success('Устгагдлаа');
+      await mutatePosts();
+    });
+  }
+
+  async function handleSaveConfig(e: React.FormEvent) {
+    e.preventDefault();
+    await runAction('save-config', async () => {
+      await api.put('facebook/config', {
+        pageId,
+        pageName,
+        ...(pageAccessToken.trim() ? { pageAccessToken: pageAccessToken.trim() } : {}),
+        ...(geminiApiKey.trim() ? { geminiApiKey: geminiApiKey.trim() } : {}),
+        n8nWebhookUrl,
+        n8nSecret,
+        brandContext,
+      });
+      setPageAccessToken('');
+      setGeminiApiKey('');
+      toast.success('Facebook & n8n тохиргоо хадгалагдлаа');
+      await mutateCfg();
+    });
+  }
+
+  async function handleDownloadWorkflow() {
+    await runAction('download-n8n', async () => {
+      const res = await fetcher<{ workflow: Record<string, unknown> }>(
+        apiUrl('facebook/n8n-workflow'),
+      );
+      const blob = new Blob([JSON.stringify(res.workflow, null, 2)], {
+        type: 'application/json',
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'eplug-gemini-facebook-n8n.json';
+      a.click();
+      URL.revokeObjectURL(url);
+      toast.success('n8n Workflow JSON татагдлаа');
+    });
+  }
+
+  return (
+    <div className="space-y-5">
+      {/* KPI Overview */}
+      <StatGrid>
+        <StatCard
+          label="Facebook Page"
+          value={cfgData?.hasPageToken && cfgData?.config?.pageId ? 'Холбогдсон' : 'Тохируулаагүй'}
+          sub={cfgData?.config?.pageName || 'Eplug.mn'}
+          icon={Share2}
+          tone={cfgData?.hasPageToken && cfgData?.config?.pageId ? 'ok' : 'warn'}
+        />
+        <StatCard
+          label="Gemini AI"
+          value={cfgData?.hasGeminiKey ? 'Идэвхтэй' : 'Түлхүүр дутуу'}
+          sub="gemini-4-hydrogen + Nano Banana 2.1"
+          icon={Sparkles}
+          tone={cfgData?.hasGeminiKey ? 'brand' : 'warn'}
+        />
+        <StatCard
+          label="Нийтэлсэн пост"
+          value={publishedCount}
+          sub={`Нийт ${posts.length} ноорог/пост`}
+          icon={CheckCircle2}
+          tone="info"
+        />
+        <StatCard
+          label="n8n Автоматжуулалт"
+          value={cfgData?.config?.n8nWebhookUrl ? 'Холбогдсон' : 'Бэлэн JSON'}
+          sub="Webhook & Schedule API"
+          icon={Workflow}
+          tone={cfgData?.config?.n8nWebhookUrl ? 'ok' : 'idle'}
+        />
+      </StatGrid>
+
+      <Tabs
+        items={[
+          { key: 'studio', label: '✨ AI Пост Үүсгэгч' },
+          {
+            key: 'history',
+            label: '📋 Постын түүх',
+            badge: posts.length ? <TabCount>{posts.length}</TabCount> : undefined,
+          },
+          { key: 'settings', label: '⚙️ Facebook & n8n Тохиргоо' },
+        ]}
+        value={tab}
+        onChange={(k) => setTab(k as typeof tab)}
+      />
+
+      {/* ================================================================= */}
+      {/* TAB 1: GEMINI AI STUDIO                                           */}
+      {/* ================================================================= */}
+      {tab === 'studio' && (
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+          {/* Left: Prompt & Generation Controls */}
+          <Card>
+            <CardHeader
+              title="Gemini AI Контент Үүсгэгч"
+              description="Сүлжээний бодит өгөгдлөөс суурилсан Монгол пост + AI зураг"
+            />
+            <CardBody>
+              <form onSubmit={handleGenerate} className="space-y-4">
+                <div className="space-y-2">
+                  <label className="text-xs font-medium text-[var(--color-fg-muted)]">
+                    Бэлэн сэдвүүд (1 товшилтоор сонгох)
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {TOPIC_PRESETS.map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => setTopic(preset)}
+                        className={`rounded-lg border px-2.5 py-1 text-xs transition ${
+                          topic === preset
+                            ? 'border-[var(--color-brand)] bg-[var(--color-brand-soft)] text-[var(--color-brand)] font-semibold'
+                            : 'border-[var(--color-border)] bg-[var(--color-surface-2)] text-[var(--color-fg-muted)] hover:text-[var(--color-fg)]'
+                        }`}
+                      >
+                        {preset}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <Field label="Постын сэдэв">
+                  <Input
+                    required
+                    value={topic}
+                    onChange={(e) => setTopic(e.target.value)}
+                    placeholder="Ж: Шөнийн цэнэглэлтийн тариф..."
+                  />
+                </Field>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <Field label="Өнгө аяс">
+                    <Select
+                      value={tone}
+                      onChange={(e) => setTone(e.target.value as typeof tone)}
+                    >
+                      <option value="friendly">Найрсаг, энгийн</option>
+                      <option value="professional">Мэргэжлийн, албан</option>
+                      <option value="promo">Урамшуулал, маркетинг</option>
+                    </Select>
+                  </Field>
+
+                  <Field label="AI Зураг үүсгэх">
+                    <label className="flex h-9 items-center gap-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] px-3 text-xs cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={generateImage}
+                        onChange={(e) => setGenerateImage(e.target.checked)}
+                        className="accent-[var(--color-brand)]"
+                      />
+                      <span>Nano Banana 2.1 AI зураг</span>
+                    </label>
+                  </Field>
+                </div>
+
+                <Field label="Нэмэлт заавар (заавал биш)">
+                  <textarea
+                    rows={3}
+                    value={customPrompt}
+                    onChange={(e) => setCustomPrompt(e.target.value)}
+                    placeholder="Ж: Зайсан Хилл станцыг онцолж бичээрэй, төгсгөлд нь апп татах уриалга оруулаарай..."
+                    className="w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm text-[var(--color-fg)] outline-none focus:border-[var(--color-brand)]"
+                  />
+                </Field>
+
+                <Button
+                  type="submit"
+                  variant="primary"
+                  disabled={busy !== null}
+                  className="w-full justify-center"
+                >
+                  <Sparkles className="h-4 w-4" />
+                  {busy === 'generate'
+                    ? 'Gemini AI бэлдэж байна (10–20 сек)...'
+                    : 'AI Текст & Зураг үүсгэх'}
+                </Button>
+              </form>
+            </CardBody>
+          </Card>
+
+          {/* Right: Live Facebook Post Preview & Publish */}
+          <Card>
+            <CardHeader
+              title="Урьдчилж харах & Нийтлэх"
+              description={
+                activeDraft
+                  ? `Төлөв: ${activeDraft.status}`
+                  : 'Зүүн талд сэдвээ сонгоод AI пост үүсгэнэ үү'
+              }
+              actions={
+                activeDraft ? (
+                  <Badge
+                    tone={
+                      activeDraft.status === 'PUBLISHED'
+                        ? 'ok'
+                        : activeDraft.status === 'FAILED'
+                        ? 'danger'
+                        : 'info'
+                    }
+                  >
+                    {activeDraft.status}
+                  </Badge>
+                ) : null
+              }
+            />
+            <CardBody>
+              {!activeDraft ? (
+                <div className="flex flex-col items-center justify-center py-16 text-center text-xs text-[var(--color-fg-muted)] space-y-2">
+                  <Bot className="h-8 w-8 text-[var(--color-brand)] opacity-70" />
+                  <p>Gemini AI-аар үүсгэсэн пост энд шууд харагдана.</p>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <label className="text-xs font-medium text-[var(--color-fg-muted)]">
+                        Facebook Постын текст (засаж болно)
+                      </label>
+                      {draftCaption !== activeDraft.caption && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={busy !== null}
+                          onClick={handleSaveDraftCaption}
+                        >
+                          Текстийг хадгалах
+                        </Button>
+                      )}
+                    </div>
+                    <textarea
+                      rows={6}
+                      value={draftCaption}
+                      onChange={(e) => setDraftCaption(e.target.value)}
+                      className="w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-3 text-sm leading-relaxed text-[var(--color-fg)] outline-none focus:border-[var(--color-brand)]"
+                    />
+                  </div>
+
+                  {activeDraft.imageUrl && (
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-medium text-[var(--color-fg-muted)] flex items-center gap-1.5">
+                          <ImageIcon className="h-3.5 w-3.5" /> Үүсгэсэн AI зураг
+                        </span>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={busy !== null}
+                          onClick={() => handleRegenerateImage(activeDraft.id)}
+                        >
+                          <RefreshCw
+                            className={`h-3.5 w-3.5 ${
+                              busy === `regen-${activeDraft.id}` ? 'animate-spin' : ''
+                            }`}
+                          />
+                          Зураг дахин үүсгэх
+                        </Button>
+                      </div>
+                      <div className="overflow-hidden rounded-xl border border-[var(--color-border)] bg-black/20">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={activeDraft.imageUrl}
+                          alt={activeDraft.topic}
+                          className="w-full max-h-72 object-cover"
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {activeDraft.error && (
+                    <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-500">
+                      Алдаа: {activeDraft.error}
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center gap-2 pt-2">
+                    <Button
+                      variant="primary"
+                      disabled={busy !== null || activeDraft.status === 'PUBLISHED'}
+                      onClick={() => handlePublish(activeDraft.id)}
+                      className="flex-1 justify-center"
+                    >
+                      <Send className="h-4 w-4" />
+                      {busy === `pub-${activeDraft.id}`
+                        ? 'Нийтэлж байна...'
+                        : activeDraft.status === 'PUBLISHED'
+                        ? 'Нийтлэгдсэн'
+                        : 'Facebook рүү нийтлэх'}
+                    </Button>
+
+                    {cfgData?.config?.n8nWebhookUrl && (
+                      <Button
+                        variant="secondary"
+                        disabled={busy !== null}
+                        onClick={() => handleSendN8n(activeDraft.id)}
+                      >
+                        <Workflow className="h-4 w-4" />
+                        n8n-ээр илгээх
+                      </Button>
+                    )}
+
+                    {activeDraft.fbPermalink && (
+                      <a
+                        href={activeDraft.fbPermalink}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[var(--color-border)] px-3 text-xs font-medium hover:bg-[var(--color-surface-2)]"
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" /> Facebook дээр үзэх
+                      </a>
+                    )}
+                  </div>
+                </div>
+              )}
+            </CardBody>
+          </Card>
+        </div>
+      )}
+
+      {/* ================================================================= */}
+      {/* TAB 2: POST HISTORY                                               */}
+      {/* ================================================================= */}
+      {tab === 'history' && (
+        <Card>
+          <CardHeader
+            title="Facebook постын түүх"
+            description="Admin AI болон n8n автоматжуулалтаар үүсгэсэн бүх пост"
+            actions={
+              <Button size="sm" variant="ghost" onClick={() => mutatePosts()}>
+                <RefreshCw className="h-3.5 w-3.5" />
+              </Button>
+            }
+          />
+          <TableWrap>
+            <Table>
+              <THead>
+                <TR>
+                  <TH>Зураг</TH>
+                  <TH>Сэдэв & Текст</TH>
+                  <TH>Эх сурвалж</TH>
+                  <TH>Төлөв</TH>
+                  <TH>Огноо</TH>
+                  <TH align="right" className="text-right">Үйлдэл</TH>
+                </TR>
+              </THead>
+              <TBody>
+                {!postsData ? (
+                  <TableLoading colSpan={6} />
+                ) : posts.length === 0 ? (
+                  <TableEmpty colSpan={6}>Одоогоор үүсгэсэн пост алга.</TableEmpty>
+                ) : (
+                  posts.map((p) => (
+                    <TR key={p.id}>
+                      <TD>
+                        {p.imageUrl ? (
+                          /* eslint-disable-next-line @next/next/no-img-element */
+                          <img
+                            src={p.imageUrl}
+                            alt=""
+                            className="h-12 w-16 rounded-lg object-cover border border-[var(--color-border)]"
+                          />
+                        ) : (
+                          <span className="text-xs text-[var(--color-fg-subtle)]">—</span>
+                        )}
+                      </TD>
+                      <TD className="max-w-md">
+                        <div className="font-medium text-xs text-[var(--color-fg)] truncate">
+                          {p.topic}
+                        </div>
+                        <div className="text-xs text-[var(--color-fg-muted)] line-clamp-2 mt-0.5">
+                          {p.caption}
+                        </div>
+                        {p.error && (
+                          <div className="text-[11px] text-rose-500 mt-0.5">{p.error}</div>
+                        )}
+                      </TD>
+                      <TD>
+                        <Badge tone={p.source === 'N8N' ? 'info' : 'brand'}>
+                          {p.source === 'N8N' ? 'n8n Auto' : 'Gemini Studio'}
+                        </Badge>
+                      </TD>
+                      <TD>
+                        <Badge
+                          tone={
+                            p.status === 'PUBLISHED'
+                              ? 'ok'
+                              : p.status === 'FAILED'
+                              ? 'danger'
+                              : 'warn'
+                          }
+                        >
+                          {p.status}
+                        </Badge>
+                      </TD>
+                      <TD className="text-xs text-[var(--color-fg-muted)] whitespace-nowrap">
+                        {formatDateTime(p.publishedAt ?? p.createdAt)}
+                      </TD>
+                      <TD align="right">
+                        <div className="flex items-center justify-end gap-1.5">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => {
+                              setActiveDraft(p);
+                              setDraftCaption(p.caption);
+                              setTab('studio');
+                            }}
+                          >
+                            Засах
+                          </Button>
+                          {p.status !== 'PUBLISHED' && (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              disabled={busy !== null}
+                              onClick={() => handlePublish(p.id)}
+                            >
+                              Нийтлэх
+                            </Button>
+                          )}
+                          {p.fbPermalink && (
+                            <a
+                              href={p.fbPermalink}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex h-8 items-center rounded-lg border border-[var(--color-border)] px-2 text-xs hover:bg-[var(--color-surface-2)]"
+                            >
+                              <ExternalLink className="h-3.5 w-3.5" />
+                            </a>
+                          )}
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={busy !== null}
+                            onClick={() => handleDelete(p.id)}
+                          >
+                            <Trash2 className="h-3.5 w-3.5 text-rose-500" />
+                          </Button>
+                        </div>
+                      </TD>
+                    </TR>
+                  ))
+                )}
+              </TBody>
+            </Table>
+          </TableWrap>
+        </Card>
+      )}
+
+      {/* ================================================================= */}
+      {/* TAB 3: SETTINGS & N8N WORKFLOW                                    */}
+      {/* ================================================================= */}
+      {tab === 'settings' && (
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+          <Card>
+            <CardHeader
+              title="Facebook Page & Gemini AI Тохиргоо"
+              description="Page Access Token болон API түлхүүрүүд сервер дээр нууцлагдмал хадгалагдана"
+            />
+            <CardBody>
+              <form onSubmit={handleSaveConfig} className="space-y-4">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <Field label="Facebook Page ID">
+                    <Input
+                      value={pageId}
+                      onChange={(e) => setPageId(e.target.value)}
+                      placeholder="Ж: 123456789012345"
+                    />
+                  </Field>
+                  <Field label="Page нэр">
+                    <Input
+                      value={pageName}
+                      onChange={(e) => setPageName(e.target.value)}
+                      placeholder="Eplug.mn"
+                    />
+                  </Field>
+                </div>
+
+                <Field
+                  label={`Facebook Page Access Token (${
+                    cfgData?.hasPageToken ? 'Хадгалагдсан — солих бол шинийг оруулна уу' : 'Тохируулаагүй'
+                  })`}
+                >
+                  <Input
+                    type="password"
+                    value={pageAccessToken}
+                    onChange={(e) => setPageAccessToken(e.target.value)}
+                    placeholder="EAA..."
+                  />
+                </Field>
+
+                <Field
+                  label={`Gemini API Key (${
+                    cfgData?.hasGeminiKey ? 'Идэвхтэй — солих бол шинийг оруулна уу' : 'Тохируулаагүй'
+                  })`}
+                >
+                  <Input
+                    type="password"
+                    value={geminiApiKey}
+                    onChange={(e) => setGeminiApiKey(e.target.value)}
+                    placeholder="AIza..."
+                  />
+                </Field>
+
+                <Field label="Брэндийн үндсэн заавар (AI System Context)">
+                  <textarea
+                    rows={3}
+                    value={brandContext}
+                    onChange={(e) => setBrandContext(e.target.value)}
+                    className="w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-3 text-xs text-[var(--color-fg)] outline-none focus:border-[var(--color-brand)]"
+                  />
+                </Field>
+
+                <Button type="submit" variant="primary" disabled={busy === 'save-config'}>
+                  <Settings className="h-4 w-4" /> Тохиргоо хадгалах
+                </Button>
+              </form>
+            </CardBody>
+          </Card>
+
+          <Card>
+            <CardHeader
+              title="n8n Автоматжуулалт (Workflow)"
+              description="n8n ашиглан өдөр бүр автоматаар Gemini AI пост + зураг үүсгэж Facebook рүү нийтлэх"
+            />
+            <CardBody className="space-y-4">
+              <Field label="n8n Webhook URL (Admin-аас n8n рүү илгээхэд ашиглана)">
+                <Input
+                  value={n8nWebhookUrl}
+                  onChange={(e) => setN8nWebhookUrl(e.target.value)}
+                  placeholder="https://n8n.eplug.mn/webhook/facebook-post"
+                />
+              </Field>
+
+              <Field label="n8n Secret (x-eplug-secret header)">
+                <Input
+                  value={n8nSecret}
+                  onChange={(e) => setN8nSecret(e.target.value)}
+                  className="font-mono text-xs"
+                />
+              </Field>
+
+              <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-2)]/60 p-3.5 space-y-2 text-xs">
+                <div className="font-semibold text-[var(--color-fg)]">
+                  n8n Schedule Trigger → Eplug Auto-Post API:
+                </div>
+                <div className="font-mono text-[11px] text-[var(--color-fg-muted)] break-all">
+                  POST /api/facebook/n8n/auto-post
+                </div>
+                <div className="font-mono text-[11px] text-[var(--color-fg-muted)]">
+                  Header: x-eplug-secret: {n8nSecret || '...'}
+                </div>
+                <p className="text-[11px] text-[var(--color-fg-muted)] leading-relaxed">
+                  Доорх товчоор бэлэн n8n Workflow JSON-г татаж аваад n8n дээрээ{' '}
+                  <strong>Import from File</strong> хийхэд өдөр бүр 10:00 цагт автоматаар Gemini AI зураг+текст бэлдэж Facebook Page рүү нийтэлдэг болно.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={handleDownloadWorkflow}
+                  disabled={busy === 'download-n8n'}
+                >
+                  <Download className="h-4 w-4" /> n8n Workflow JSON татах
+                </Button>
+                <Button
+                  type="button"
+                  variant="primary"
+                  onClick={handleSaveConfig}
+                  disabled={busy === 'save-config'}
+                >
+                  Хадгалах
+                </Button>
+              </div>
+            </CardBody>
+          </Card>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -65,7 +65,7 @@ interface FacebookPostItem {
   prompt?: string;
   caption: string;
   imageUrl?: string;
-  status: 'DRAFT' | 'SCHEDULED' | 'PUBLISHED' | 'FAILED';
+  status: 'GENERATING' | 'DRAFT' | 'SCHEDULED' | 'PUBLISHED' | 'FAILED';
   source: 'ADMIN_GEMINI' | 'N8N';
   fbPostId?: string;
   fbPermalink?: string;
@@ -176,6 +176,33 @@ export function FacebookView() {
     }
   }
 
+  React.useEffect(() => {
+    if (!activeDraft || activeDraft.status !== 'GENERATING') return;
+    let cancelled = false;
+    const timer = setInterval(async () => {
+      try {
+        const res = await api.get<{ post: FacebookPostItem }>(`facebook/posts/${activeDraft.id}`);
+        if (cancelled || !res.post) return;
+        if (res.post.status !== 'GENERATING') {
+          setActiveDraft(res.post);
+          setDraftCaption(res.post.caption);
+          if (res.post.status === 'DRAFT') {
+            toast.success('Gemini AI пост ба зураг бэлэн боллоо');
+          } else if (res.post.status === 'FAILED') {
+            toast.error(res.post.error || 'Gemini AI үүсгэж чадсангүй');
+          }
+          void mutatePosts();
+        }
+      } catch {
+        // retry on next interval
+      }
+    }, 2000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [activeDraft, mutatePosts]);
+
   async function handleGenerate(e: React.FormEvent) {
     e.preventDefault();
     await runAction('generate', async () => {
@@ -187,7 +214,11 @@ export function FacebookView() {
       });
       setActiveDraft(res.post);
       setDraftCaption(res.post.caption);
-      toast.success('Gemini AI пост ба зураг бэлэн боллоо');
+      if (res.post.status === 'GENERATING') {
+        toast.info('Gemini AI текст & зураг бэлдэж эхэллээ...');
+      } else {
+        toast.success('Gemini AI пост ба зураг бэлэн боллоо');
+      }
       await mutatePosts();
     });
   }

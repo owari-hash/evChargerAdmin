@@ -50,6 +50,7 @@ interface FacebookConfigDto {
   scheduleHour: number;
   defaultTone: string;
   brandContext: string;
+  cloudflareAccountId?: string;
   lastPublishedAt?: string;
 }
 
@@ -57,6 +58,7 @@ interface ConfigResponse {
   config: FacebookConfigDto;
   hasPageToken: boolean;
   hasGeminiKey: boolean;
+  hasCloudflareAi: boolean;
 }
 
 interface FacebookPostItem {
@@ -118,6 +120,8 @@ export function FacebookView() {
   const [pageName, setPageName] = React.useState('Eplug.mn');
   const [pageAccessToken, setPageAccessToken] = React.useState('');
   const [geminiApiKey, setGeminiApiKey] = React.useState('');
+  const [cloudflareAccountId, setCloudflareAccountId] = React.useState('');
+  const [cloudflareApiToken, setCloudflareApiToken] = React.useState('');
   const [n8nWebhookUrl, setN8nWebhookUrl] = React.useState('');
   const [n8nSecret, setN8nSecret] = React.useState('');
   const [metaVerifyToken, setMetaVerifyToken] = React.useState('');
@@ -150,6 +154,7 @@ export function FacebookView() {
     const c = cfgData.config;
     setPageId(c.pageId || '');
     setPageName(c.pageName || 'Eplug.mn');
+    setCloudflareAccountId(c.cloudflareAccountId || '');
     setN8nWebhookUrl(c.n8nWebhookUrl || '');
     setN8nSecret(c.n8nSecret || '');
     setMetaVerifyToken(c.metaVerifyToken || '');
@@ -289,6 +294,8 @@ export function FacebookView() {
         pageName,
         ...(pageAccessToken.trim() ? { pageAccessToken: pageAccessToken.trim() } : {}),
         ...(geminiApiKey.trim() ? { geminiApiKey: geminiApiKey.trim() } : {}),
+        cloudflareAccountId: cloudflareAccountId.trim(),
+        ...(cloudflareApiToken.trim() ? { cloudflareApiToken: cloudflareApiToken.trim() } : {}),
         n8nWebhookUrl,
         n8nSecret,
         metaVerifyToken,
@@ -302,6 +309,7 @@ export function FacebookView() {
       });
       setPageAccessToken('');
       setGeminiApiKey('');
+      setCloudflareApiToken('');
       toast.success('Facebook & n8n тохиргоо хадгалагдлаа');
       await mutateCfg();
     });
@@ -906,6 +914,44 @@ export function FacebookView() {
                     placeholder="AIza..."
                   />
                 </Field>
+
+                <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-2)]/30 p-3.5 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <p className="text-xs font-medium text-[var(--color-fg)]">
+                        Cloudflare Workers AI (Үнэгүй зураг үүсгэгч — FLUX.1)
+                      </p>
+                      <p className="text-[11px] text-[var(--color-fg-muted)]">
+                        Өдөрт 10,000 neurons үнэгүй. Тохируулбал зураг үүсгэлтэд эхэлж ашиглагдана.
+                      </p>
+                    </div>
+                    <Badge tone={cfgData?.hasCloudflareAi ? 'brand' : 'warn'}>
+                      {cfgData?.hasCloudflareAi ? 'Идэвхтэй' : 'Тохируулаагүй'}
+                    </Badge>
+                  </div>
+
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <Field label="Cloudflare Account ID">
+                      <Input
+                        value={cloudflareAccountId}
+                        onChange={(e) => setCloudflareAccountId(e.target.value)}
+                        placeholder="32-char hex Account ID"
+                      />
+                    </Field>
+                    <Field
+                      label={`Workers AI API Token (${
+                        cfgData?.hasCloudflareAi ? 'Хадгалагдсан' : 'Оруулна уу'
+                      })`}
+                    >
+                      <Input
+                        type="password"
+                        value={cloudflareApiToken}
+                        onChange={(e) => setCloudflareApiToken(e.target.value)}
+                        placeholder="Cloudflare API Token"
+                      />
+                    </Field>
+                  </div>
+                </div>
 
                 <Field label="Брэндийн үндсэн заавар (AI System Context)">
                   <textarea

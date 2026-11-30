@@ -9,6 +9,7 @@ import {
   Download,
   ExternalLink,
   Image as ImageIcon,
+  MessageSquare,
   RefreshCw,
   Send,
   Settings,
@@ -40,7 +41,11 @@ interface FacebookConfigDto {
   pageName: string;
   n8nWebhookUrl: string;
   n8nSecret: string;
+  metaVerifyToken: string;
   autoPostEnabled: boolean;
+  autoReplyComments: boolean;
+  autoReplyMessenger: boolean;
+  autoPostOnNewStation: boolean;
   scheduleMode: 'OFF' | 'DAILY' | 'WEEKLY';
   scheduleHour: number;
   defaultTone: string;
@@ -68,6 +73,24 @@ interface FacebookPostItem {
   publishedAt?: string;
   createdAt: string;
   createdBy?: string;
+  metrics?: { likes: number; comments: number; shares: number; syncedAt?: string };
+}
+
+interface FacebookInsightsResponse {
+  page: { name?: string; fanCount: number; followersCount: number } | null;
+  totals: { likes: number; comments: number; shares: number };
+}
+
+interface FacebookInteractionItem {
+  id: string;
+  channel: 'COMMENT' | 'MESSENGER';
+  senderName?: string;
+  senderId?: string;
+  incomingText: string;
+  replyText?: string;
+  status: 'REPLIED' | 'FAILED';
+  error?: string;
+  createdAt: string;
 }
 
 const TOPIC_PRESETS = [
@@ -79,7 +102,7 @@ const TOPIC_PRESETS = [
 ];
 
 export function FacebookView() {
-  const [tab, setTab] = React.useState<'studio' | 'history' | 'settings'>('studio');
+  const [tab, setTab] = React.useState<'studio' | 'history' | 'interactions' | 'settings'>('studio');
   const [busy, setBusy] = React.useState<string | null>(null);
 
   // Studio state
@@ -97,7 +120,11 @@ export function FacebookView() {
   const [geminiApiKey, setGeminiApiKey] = React.useState('');
   const [n8nWebhookUrl, setN8nWebhookUrl] = React.useState('');
   const [n8nSecret, setN8nSecret] = React.useState('');
+  const [metaVerifyToken, setMetaVerifyToken] = React.useState('');
   const [autoPostEnabled, setAutoPostEnabled] = React.useState(false);
+  const [autoReplyComments, setAutoReplyComments] = React.useState(false);
+  const [autoReplyMessenger, setAutoReplyMessenger] = React.useState(false);
+  const [autoPostOnNewStation, setAutoPostOnNewStation] = React.useState(false);
   const [scheduleMode, setScheduleMode] = React.useState<'OFF' | 'DAILY' | 'WEEKLY'>('OFF');
   const [scheduleHour, setScheduleHour] = React.useState(10);
   const [brandContext, setBrandContext] = React.useState('');
@@ -110,6 +137,13 @@ export function FacebookView() {
     apiUrl('facebook/posts'),
     fetcher,
   );
+  const { data: insightsData, mutate: mutateInsights } = useSWR<FacebookInsightsResponse>(
+    apiUrl('facebook/insights'),
+    fetcher,
+  );
+  const { data: interactionsData, mutate: mutateInteractions } = useSWR<{
+    items: FacebookInteractionItem[];
+  }>(apiUrl('facebook/interactions'), fetcher);
 
   React.useEffect(() => {
     if (!cfgData?.config) return;
@@ -118,7 +152,11 @@ export function FacebookView() {
     setPageName(c.pageName || 'Eplug.mn');
     setN8nWebhookUrl(c.n8nWebhookUrl || '');
     setN8nSecret(c.n8nSecret || '');
+    setMetaVerifyToken(c.metaVerifyToken || '');
     setAutoPostEnabled(Boolean(c.autoPostEnabled));
+    setAutoReplyComments(Boolean(c.autoReplyComments));
+    setAutoReplyMessenger(Boolean(c.autoReplyMessenger));
+    setAutoPostOnNewStation(Boolean(c.autoPostOnNewStation));
     setScheduleMode(c.scheduleMode || 'OFF');
     setScheduleHour(typeof c.scheduleHour === 'number' ? c.scheduleHour : 10);
     setBrandContext(c.brandContext || '');
@@ -222,7 +260,11 @@ export function FacebookView() {
         ...(geminiApiKey.trim() ? { geminiApiKey: geminiApiKey.trim() } : {}),
         n8nWebhookUrl,
         n8nSecret,
+        metaVerifyToken,
         autoPostEnabled,
+        autoReplyComments,
+        autoReplyMessenger,
+        autoPostOnNewStation,
         scheduleMode,
         scheduleHour,
         brandContext,
@@ -252,37 +294,62 @@ export function FacebookView() {
     });
   }
 
+  async function handleSyncComments() {
+    await runAction('sync-comments', async () => {
+      const res = await api.post<{ checkedPosts: number; replied: number }>(
+        'facebook/sync-comments',
+        {},
+      );
+      toast.success(`${res.checkedPosts} пост шалгаж, ${res.replied} сэтгэгдэлд AI хариуллаа`);
+      await mutateInteractions();
+    });
+  }
+
   return (
     <div className="space-y-5">
       {/* KPI Overview */}
       <StatGrid>
         <StatCard
           label="Facebook Page"
-          value={cfgData?.hasPageToken && cfgData?.config?.pageId ? 'Холбогдсон' : 'Тохируулаагүй'}
-          sub={cfgData?.config?.pageName || 'Eplug.mn'}
+          value={
+            insightsData?.page
+              ? `${insightsData.page.followersCount.toLocaleString()} дагагч`
+              : cfgData?.hasPageToken && cfgData?.config?.pageId
+              ? 'Холбогдсон'
+              : 'Тохируулаагүй'
+          }
+          sub={cfgData?.config?.pageName || 'Eplug'}
           icon={Share2}
           tone={cfgData?.hasPageToken && cfgData?.config?.pageId ? 'ok' : 'warn'}
         />
         <StatCard
-          label="Gemini AI"
-          value={cfgData?.hasGeminiKey ? 'Идэвхтэй' : 'Түлхүүр дутуу'}
-          sub="gemini-4-hydrogen + Nano Banana 2.1"
-          icon={Sparkles}
-          tone={cfgData?.hasGeminiKey ? 'brand' : 'warn'}
-        />
-        <StatCard
-          label="Нийтэлсэн пост"
-          value={publishedCount}
-          sub={`Нийт ${posts.length} ноорог/пост`}
+          label="Постын хандалт"
+          value={
+            insightsData?.totals
+              ? `${insightsData.totals.likes + insightsData.totals.comments + insightsData.totals.shares}`
+              : 0
+          }
+          sub={
+            insightsData?.totals
+              ? `👍 ${insightsData.totals.likes} · 💬 ${insightsData.totals.comments} · 🔁 ${insightsData.totals.shares}`
+              : 'Нийт хариу үйлдэл'
+          }
           icon={CheckCircle2}
           tone="info"
         />
         <StatCard
-          label="n8n Автоматжуулалт"
-          value={cfgData?.config?.n8nWebhookUrl ? 'Холбогдсон' : 'Бэлэн JSON'}
-          sub="Webhook & Schedule API"
-          icon={Workflow}
-          tone={cfgData?.config?.n8nWebhookUrl ? 'ok' : 'idle'}
+          label="Gemini AI"
+          value={cfgData?.hasGeminiKey ? 'Идэвхтэй' : 'Түлхүүр дутуу'}
+          sub="Текст + Зураг + AI Туслах"
+          icon={Sparkles}
+          tone={cfgData?.hasGeminiKey ? 'brand' : 'warn'}
+        />
+        <StatCard
+          label="AI Хариулсан"
+          value={interactionsData?.items?.length ?? 0}
+          sub="Сэтгэгдэл & Messenger"
+          icon={MessageSquare}
+          tone="ok"
         />
       </StatGrid>
 
@@ -294,7 +361,14 @@ export function FacebookView() {
             label: '📋 Постын түүх',
             badge: posts.length ? <TabCount>{posts.length}</TabCount> : undefined,
           },
-          { key: 'settings', label: '⚙️ Facebook & n8n Тохиргоо' },
+          {
+            key: 'interactions',
+            label: '💬 Сэтгэгдэл & Messenger AI',
+            badge: interactionsData?.items?.length ? (
+              <TabCount>{interactionsData.items.length}</TabCount>
+            ) : undefined,
+          },
+          { key: 'settings', label: '⚙️ Facebook & Автоматжуулалт' },
         ]}
         value={tab}
         onChange={(k) => setTab(k as typeof tab)}
@@ -588,6 +662,11 @@ export function FacebookView() {
                         {p.error && (
                           <div className="text-[11px] text-rose-500 mt-0.5">{p.error}</div>
                         )}
+                        {p.status === 'PUBLISHED' && p.metrics && (
+                          <div className="text-[11px] text-[var(--color-fg-muted)] mt-1 font-mono">
+                            👍 {p.metrics.likes} · 💬 {p.metrics.comments} · 🔁 {p.metrics.shares}
+                          </div>
+                        )}
                       </TD>
                       <TD>
                         <Badge tone={p.source === 'N8N' ? 'info' : 'brand'}>
@@ -663,7 +742,87 @@ export function FacebookView() {
       )}
 
       {/* ================================================================= */}
-      {/* TAB 3: SETTINGS & N8N WORKFLOW                                    */}
+      {/* TAB 3: COMMENTS & MESSENGER AI LOGS                               */}
+      {/* ================================================================= */}
+      {tab === 'interactions' && (
+        <Card>
+          <CardHeader
+            title="Сэтгэгдэл & Messenger AI хариултууд"
+            description="Хэрэглэгчдийн асуултад Gemini AI-аар өгсөн автомат хариултын түүх"
+            actions={
+              <div className="flex items-center gap-2">
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={busy !== null}
+                  onClick={handleSyncComments}
+                >
+                  <MessageSquare className="h-3.5 w-3.5" />
+                  {busy === 'sync-comments'
+                    ? 'Шалгаж байна...'
+                    : 'Сэтгэгдэл шалгах & Хариулах'}
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => mutateInteractions()}>
+                  <RefreshCw className="h-3.5 w-3.5" />
+                </Button>
+              </div>
+            }
+          />
+          <TableWrap>
+            <Table>
+              <THead>
+                <TR>
+                  <TH>Суваг</TH>
+                  <TH>Хэрэглэгч</TH>
+                  <TH>Ирсэн зурвас / Сэтгэгдэл</TH>
+                  <TH>Gemini AI хариулт</TH>
+                  <TH>Төлөв</TH>
+                  <TH>Огноо</TH>
+                </TR>
+              </THead>
+              <TBody>
+                {!interactionsData ? (
+                  <TableLoading colSpan={6} />
+                ) : interactionsData.items.length === 0 ? (
+                  <TableEmpty colSpan={6}>
+                    Одоогоор автомат хариу өгсөн сэтгэгдэл/чат алга.
+                  </TableEmpty>
+                ) : (
+                  interactionsData.items.map((item) => (
+                    <TR key={item.id}>
+                      <TD>
+                        <Badge tone={item.channel === 'MESSENGER' ? 'info' : 'brand'}>
+                          {item.channel === 'MESSENGER' ? 'Messenger' : 'Сэтгэгдэл'}
+                        </Badge>
+                      </TD>
+                      <TD className="text-xs font-medium">
+                        {item.senderName || item.senderId || '—'}
+                      </TD>
+                      <TD className="max-w-xs text-xs text-[var(--color-fg)]">
+                        {item.incomingText}
+                      </TD>
+                      <TD className="max-w-md text-xs text-[var(--color-fg-muted)]">
+                        {item.replyText || item.error || '—'}
+                      </TD>
+                      <TD>
+                        <Badge tone={item.status === 'REPLIED' ? 'ok' : 'danger'}>
+                          {item.status}
+                        </Badge>
+                      </TD>
+                      <TD className="text-xs text-[var(--color-fg-muted)] whitespace-nowrap">
+                        {formatDateTime(item.createdAt)}
+                      </TD>
+                    </TR>
+                  ))
+                )}
+              </TBody>
+            </Table>
+          </TableWrap>
+        </Card>
+      )}
+
+      {/* ================================================================= */}
+      {/* TAB 4: SETTINGS & N8N WORKFLOW                                    */}
       {/* ================================================================= */}
       {tab === 'settings' && (
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
@@ -763,6 +922,36 @@ export function FacebookView() {
                       />
                     </Field>
                   </div>
+
+                  <div className="space-y-2 border-t border-[var(--color-border)] pt-3">
+                    <label className="flex items-center gap-2 text-xs cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={autoReplyComments}
+                        onChange={(e) => setAutoReplyComments(e.target.checked)}
+                        className="accent-[var(--color-brand)]"
+                      />
+                      <span>Постын сэтгэгдэлд Gemini AI автоматаар хариулах</span>
+                    </label>
+                    <label className="flex items-center gap-2 text-xs cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={autoReplyMessenger}
+                        onChange={(e) => setAutoReplyMessenger(e.target.checked)}
+                        className="accent-[var(--color-brand)]"
+                      />
+                      <span>Facebook Messenger чатад Gemini AI автоматаар хариулах</span>
+                    </label>
+                    <label className="flex items-center gap-2 text-xs cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={autoPostOnNewStation}
+                        onChange={(e) => setAutoPostOnNewStation(e.target.checked)}
+                        className="accent-[var(--color-brand)]"
+                      />
+                      <span>Шинэ цэнэглэх станц нэмэгдэхэд автоматаар пост нийтлэх</span>
+                    </label>
+                  </div>
                 </div>
 
                 <Button type="submit" variant="primary" disabled={busy === 'save-config'}>
@@ -793,6 +982,22 @@ export function FacebookView() {
                   className="font-mono text-xs"
                 />
               </Field>
+
+              <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-2)]/60 p-3.5 space-y-2 text-xs">
+                <div className="font-semibold text-[var(--color-fg)]">
+                  Meta Page Webhook (Сэтгэгдэл & Messenger AI):
+                </div>
+                <div className="font-mono text-[11px] text-[var(--color-fg-muted)] break-all">
+                  Callback URL: https://eplug.mn/api/facebook/webhook
+                </div>
+                <div className="font-mono text-[11px] text-[var(--color-fg-muted)] break-all">
+                  Verify Token: {metaVerifyToken || '...'}
+                </div>
+                <p className="text-[11px] text-[var(--color-fg-muted)] leading-relaxed">
+                  Meta App Dashboard → Webhooks дээр Page-ийн <strong>feed</strong> болон{' '}
+                  <strong>messages</strong>-ийг subscribe хийснээр сэтгэгдэл, чат ирмэгц Gemini AI шууд хариулна.
+                </p>
+              </div>
 
               <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-2)]/60 p-3.5 space-y-2 text-xs">
                 <div className="font-semibold text-[var(--color-fg)]">

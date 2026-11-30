@@ -97,6 +97,9 @@ export function FacebookView() {
   const [geminiApiKey, setGeminiApiKey] = React.useState('');
   const [n8nWebhookUrl, setN8nWebhookUrl] = React.useState('');
   const [n8nSecret, setN8nSecret] = React.useState('');
+  const [autoPostEnabled, setAutoPostEnabled] = React.useState(false);
+  const [scheduleMode, setScheduleMode] = React.useState<'OFF' | 'DAILY' | 'WEEKLY'>('OFF');
+  const [scheduleHour, setScheduleHour] = React.useState(10);
   const [brandContext, setBrandContext] = React.useState('');
 
   const { data: cfgData, mutate: mutateCfg } = useSWR<ConfigResponse>(
@@ -115,6 +118,9 @@ export function FacebookView() {
     setPageName(c.pageName || 'Eplug.mn');
     setN8nWebhookUrl(c.n8nWebhookUrl || '');
     setN8nSecret(c.n8nSecret || '');
+    setAutoPostEnabled(Boolean(c.autoPostEnabled));
+    setScheduleMode(c.scheduleMode || 'OFF');
+    setScheduleHour(typeof c.scheduleHour === 'number' ? c.scheduleHour : 10);
     setBrandContext(c.brandContext || '');
   }, [cfgData]);
 
@@ -216,6 +222,9 @@ export function FacebookView() {
         ...(geminiApiKey.trim() ? { geminiApiKey: geminiApiKey.trim() } : {}),
         n8nWebhookUrl,
         n8nSecret,
+        autoPostEnabled,
+        scheduleMode,
+        scheduleHour,
         brandContext,
       });
       setPageAccessToken('');
@@ -716,6 +725,45 @@ export function FacebookView() {
                     className="w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-3 text-xs text-[var(--color-fg)] outline-none focus:border-[var(--color-brand)]"
                   />
                 </Field>
+
+                <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-2)]/40 p-3.5 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-[var(--color-fg)]">
+                      Суурилагдсан автомат хуваарь (n8n шаардахгүй)
+                    </span>
+                    <label className="flex items-center gap-2 text-xs cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={autoPostEnabled}
+                        onChange={(e) => setAutoPostEnabled(e.target.checked)}
+                        className="accent-[var(--color-brand)]"
+                      />
+                      <span>Идэвхтэй</span>
+                    </label>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <Field label="Давтамж">
+                      <Select
+                        value={scheduleMode}
+                        onChange={(e) => setScheduleMode(e.target.value as typeof scheduleMode)}
+                      >
+                        <option value="OFF">Унтраалттай</option>
+                        <option value="DAILY">Өдөр бүр</option>
+                        <option value="WEEKLY">Долоо хоног бүр</option>
+                      </Select>
+                    </Field>
+                    <Field label="Нийтлэх цаг (Улаанбаатар)">
+                      <Input
+                        type="number"
+                        min={0}
+                        max={23}
+                        value={scheduleHour}
+                        onChange={(e) => setScheduleHour(Number(e.target.value))}
+                      />
+                    </Field>
+                  </div>
+                </div>
 
                 <Button type="submit" variant="primary" disabled={busy === 'save-config'}>
                   <Settings className="h-4 w-4" /> Тохиргоо хадгалах

@@ -103,6 +103,14 @@ const TOPIC_PRESETS = [
   'Өвлийн улиралд цахилгаан машин цэнэглэхэд анхаарах зүйлс',
 ];
 
+function resolveMediaUrl(url: string): string {
+  const match = url.match(/\/(?:uploads\/facebook|facebook\/media)\/([^/?#]+)/);
+  if (match?.[1]) {
+    return apiUrl(`facebook/media/${match[1]}`);
+  }
+  return url;
+}
+
 export function FacebookView() {
   const [tab, setTab] = React.useState<'studio' | 'history' | 'interactions' | 'settings'>('studio');
   const [busy, setBusy] = React.useState<string | null>(null);
@@ -587,7 +595,7 @@ export function FacebookView() {
                       <div className="overflow-hidden rounded-xl border border-[var(--color-border)] bg-black/20">
                         {/* eslint-disable-next-line @next/next/no-img-element */}
                         <img
-                          src={activeDraft.imageUrl}
+                          src={resolveMediaUrl(activeDraft.imageUrl)}
                           alt={activeDraft.topic}
                           className="w-full max-h-72 object-cover"
                         />

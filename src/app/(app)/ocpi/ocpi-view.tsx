@@ -76,6 +76,7 @@ interface OcpiLocationItem {
   name?: string;
   customName?: string;
   mappedCpId?: string;
+  evseLabels?: Record<string, string>;
   address?: string;
   city?: string;
   evses?: Array<{
@@ -159,6 +160,7 @@ export function OcpiView({ canAdmin = false }: { canAdmin?: boolean }) {
   const [editTarget, setEditTarget] = React.useState<OcpiLocationItem | null>(null);
   const [editCustomName, setEditCustomName] = React.useState('');
   const [editMappedCpId, setEditMappedCpId] = React.useState('');
+  const [editEvseLabels, setEditEvseLabels] = React.useState<Record<string, string>>({});
 
   const { data: statusData, mutate: mutateStatus } = useSWR<OcpiStatusResponse>(
     apiUrl('ocpi/status'),
@@ -262,6 +264,7 @@ export function OcpiView({ canAdmin = false }: { canAdmin?: boolean }) {
       await api.patch(`ocpi/locations/${encodeURIComponent(editTarget.locationId)}`, {
         customName: editCustomName.trim() || null,
         mappedCpId: editMappedCpId.trim() || null,
+        evseLabels: editEvseLabels,
       });
       toast.success('Станцын нэр хадгалагдлаа');
       setEditTarget(null);
@@ -427,70 +430,109 @@ export function OcpiView({ canAdmin = false }: { canAdmin?: boolean }) {
                 <TR>
                   <TH>ID</TH>
                   <TH>Нэр / Хаяг</TH>
-                  <TH>Хошуу (EVSE)</TH>
-                  <TH>Статус</TH>
-                  <TH>Чадал</TH>
+                  <TH>Хошуунууд (EVSE)</TH>
                   <TH>Үйлдэл</TH>
                 </TR>
               </THead>
               <TBody>
                 {!locData ? (
-                  <TableLoading colSpan={6} />
+                  <TableLoading colSpan={4} />
                 ) : locData.items.length === 0 ? (
-                  <TableEmpty colSpan={6}>Станц олдсонгүй. Эхлээд Token A-гаар холбогдоод Синк хийнэ үү.</TableEmpty>
+                  <TableEmpty colSpan={4}>Станц олдсонгүй. Эхлээд Token A-гаар холбогдоод Синк хийнэ үү.</TableEmpty>
                 ) : (
-                  locData.items.flatMap((loc) =>
-                    (loc.evses ?? []).map((evse) => {
-                      const conn0 = evse.connectors?.[0];
-                      const kw = conn0?.max_electric_power ? `${(conn0.max_electric_power / 1000).toFixed(0)} кВт` : '—';
-                      return (
-                        <TR key={`${loc.locationId}-${evse.uid}`}>
-                          <TD className="font-mono text-xs">{evse.evse_id ?? evse.uid}</TD>
-                          <TD>
-                            <div className="font-medium">{loc.customName?.trim() || loc.name || loc.locationId}</div>
-                            {loc.customName?.trim() && loc.name && loc.customName.trim() !== loc.name && (
-                              <div className="text-[11px] text-[var(--color-fg-muted)]">
-                                Гуравдагч тал: {loc.name}
-                              </div>
-                            )}
-                            <div className="text-xs text-[var(--color-fg-muted)]">{loc.address}</div>
-                          </TD>
-                          <TD className="font-mono text-xs">{evse.uid}</TD>
-                          <TD>
-                            <Badge tone={evse.status === 'AVAILABLE' ? 'ok' : evse.status === 'CHARGING' ? 'info' : 'warn'}>
-                              {evse.status ?? 'UNKNOWN'}
-                            </Badge>
-                          </TD>
-                          <TD className="text-xs">
-                            {kw} · {conn0?.standard ?? '—'}
-                          </TD>
-                          <TD>
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                onClick={() => {
-                                  setEditTarget(loc);
-                                  setEditCustomName(loc.customName ?? loc.name ?? '');
-                                  setEditMappedCpId(loc.mappedCpId ?? '');
-                                }}
-                              >
-                                <Pencil className="h-3 w-3" /> Нэр засах
-                              </Button>
-                              <Button
-                                size="sm"
-                                variant="secondary"
-                                disabled={!connected || evse.status !== 'AVAILABLE'}
-                                onClick={() => setStartTarget({ locationId: loc.locationId, evseUid: evse.uid })}
-                              >
-                                <Play className="h-3 w-3" /> Эхлүүлэх
-                              </Button>
+                  locData.items.map((loc) => {
+                    const evses = loc.evses ?? [];
+                    return (
+                      <TR key={loc.locationId}>
+                        <TD className="font-mono text-xs align-top">
+                          <div>{loc.locationId}</div>
+                          {loc.mappedCpId && (
+                            <div className="mt-1">
+                              <Badge tone="brand">QR: {loc.mappedCpId}</Badge>
                             </div>
-                          </TD>
-                        </TR>
-                      );
-                    }),
-                  )
+                          )}
+                        </TD>
+                        <TD className="align-top">
+                          <div className="font-medium">{loc.customName?.trim() || loc.name || loc.locationId}</div>
+                          {loc.customName?.trim() && loc.name && loc.customName.trim() !== loc.name && (
+                            <div className="text-[11px] text-[var(--color-fg-muted)]">
+                              Гуравдагч тал: {loc.name}
+                            </div>
+                          )}
+                          <div className="text-xs text-[var(--color-fg-muted)]">{loc.address}</div>
+                        </TD>
+                        <TD className="align-top">
+                          {evses.length === 0 ? (
+                            <span className="text-xs text-[var(--color-fg-muted)]">—</span>
+                          ) : (
+                            <div className="space-y-1.5">
+                              {evses.map((evse, idx) => {
+                                const conn0 = evse.connectors?.[0];
+                                const kw = conn0?.max_electric_power
+                                  ? `${(conn0.max_electric_power / 1000).toFixed(0)} кВт`
+                                  : '—';
+                                const customLabel = loc.evseLabels?.[evse.uid]?.trim();
+                                const displayLabel = customLabel || evse.evse_id || evse.uid;
+                                return (
+                                  <div
+                                    key={evse.uid}
+                                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-2)]/40 px-2.5 py-1.5 text-xs"
+                                  >
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <span className="font-semibold text-[var(--color-fg)]">
+                                        #{idx + 1} {displayLabel}
+                                      </span>
+                                      {customLabel && evse.evse_id && customLabel !== evse.evse_id && (
+                                        <span className="font-mono text-[11px] text-[var(--color-fg-muted)]">
+                                          ({evse.evse_id})
+                                        </span>
+                                      )}
+                                      <Badge
+                                        tone={
+                                          evse.status === 'AVAILABLE'
+                                            ? 'ok'
+                                            : evse.status === 'CHARGING'
+                                              ? 'info'
+                                              : 'warn'
+                                        }
+                                      >
+                                        {evse.status ?? 'UNKNOWN'}
+                                      </Badge>
+                                      <span className="text-[11px] text-[var(--color-fg-muted)]">
+                                        {kw} · {conn0?.standard ?? '—'}
+                                      </span>
+                                    </div>
+                                    <Button
+                                      size="sm"
+                                      variant="secondary"
+                                      disabled={!connected || evse.status !== 'AVAILABLE'}
+                                      onClick={() => setStartTarget({ locationId: loc.locationId, evseUid: evse.uid })}
+                                    >
+                                      <Play className="h-3 w-3" /> Эхлүүлэх
+                                    </Button>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </TD>
+                        <TD className="align-top">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => {
+                              setEditTarget(loc);
+                              setEditCustomName(loc.customName ?? loc.name ?? '');
+                              setEditMappedCpId(loc.mappedCpId ?? '');
+                              setEditEvseLabels(loc.evseLabels ?? {});
+                            }}
+                          >
+                            <Pencil className="h-3 w-3" /> Засах
+                          </Button>
+                        </TD>
+                      </TR>
+                    );
+                  })
                 )}
               </TBody>
             </Table>
@@ -778,6 +820,31 @@ export function OcpiView({ canAdmin = false }: { canAdmin?: boolean }) {
               Хэрэв энэ станц дээр хуучин Eplug-ийн QR наалт байгаа бол хуучин cpId-г нь энд бичнэ үү — QR уншуулахад автоматаар энэ OCPI станц руу орно.
             </p>
           </div>
+          {(editTarget?.evses ?? []).length > 0 && (
+            <div className="space-y-2">
+              <label className="text-xs font-medium">Хошуунуудын нэр (хэрэглэгчид харагдах)</label>
+              <div className="space-y-2">
+                {(editTarget?.evses ?? []).map((evse, idx) => (
+                  <div key={evse.uid} className="space-y-1">
+                    <div className="text-[11px] text-[var(--color-fg-muted)] font-mono">
+                      #{idx + 1} · {evse.evse_id ?? evse.uid}
+                    </div>
+                    <Input
+                      value={editEvseLabels[evse.uid] ?? ''}
+                      onChange={(e) =>
+                        setEditEvseLabels((prev) => ({
+                          ...prev,
+                          [evse.uid]: e.target.value,
+                        }))
+                      }
+                      placeholder={evse.evse_id ?? evse.uid}
+                      maxLength={80}
+                    />
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
           <div className="flex items-center justify-end gap-2">
             <Button type="button" variant="ghost" onClick={() => setEditTarget(null)}>
               Болих

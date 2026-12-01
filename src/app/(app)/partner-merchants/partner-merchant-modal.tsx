@@ -5,7 +5,7 @@ import useSWR from 'swr';
 import { toast } from 'sonner';
 import { Copy, Check, RefreshCw, ShieldCheck, Zap } from 'lucide-react';
 import { api, apiUrl, fetcher } from '@/lib/client';
-import type { PartnerMerchant, PartnerMerchantInput, Client, ChargePoint } from '@/lib/types';
+import type { PartnerMerchant, PartnerMerchantInput, Client, ChargePoint, Paginated } from '@/lib/types';
 import { Button, Field, Input, Select, Textarea } from '@/components/ui/primitives';
 import { Modal } from '@/components/ui/modal';
 
@@ -64,14 +64,14 @@ export function PartnerMerchantModal({
   const [copied, setCopied] = React.useState(false);
 
   // Fetch clients & stations options
-  const { data: clientsData } = useSWR<{ items: Client[] }>(open ? apiUrl('clients', { limit: 200 }) : null, fetcher);
-  const { data: stationsData } = useSWR<{ items: ChargePoint[] }>(
+  const { data: clientsData } = useSWR<Paginated<Client>>(open ? apiUrl('clients', { limit: 200 }) : null, fetcher);
+  const { data: stationsData, isLoading: stationsLoading } = useSWR<Paginated<ChargePoint>>(
     open ? apiUrl('charge-points', { limit: 300 }) : null,
     fetcher,
   );
 
-  const clients = clientsData?.items || [];
-  const stations = stationsData?.items || [];
+  const clients = clientsData?.data ?? [];
+  const stations = stationsData?.data ?? [];
 
   React.useEffect(() => {
     if (!open) return;
@@ -379,24 +379,30 @@ export function PartnerMerchantModal({
 
           {stationScopeMode === 'custom' && (
             <div className="max-h-40 overflow-y-auto p-2.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-2)]/50 space-y-1">
-              {stations.map((st) => {
-                const checked = allowedStations.includes(st.cpId);
-                return (
-                  <label
-                    key={st.id}
-                    className="flex items-center gap-2 p-1.5 rounded hover:bg-[var(--color-surface)] text-xs cursor-pointer"
-                  >
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      onChange={() => toggleStation(st.cpId)}
-                      className="rounded text-emerald-600"
-                    />
-                    <span className="font-medium text-[var(--color-fg)]">{st.name || st.cpId}</span>
-                    <span className="text-[var(--color-fg-subtle)] font-mono text-[11px]">({st.cpId})</span>
-                  </label>
-                );
-              })}
+              {stationsLoading ? (
+                <div className="py-2 text-center text-xs text-[var(--color-fg-muted)]">Станцуудыг ачааллаж байна…</div>
+              ) : stations.length === 0 ? (
+                <div className="py-2 text-center text-xs text-[var(--color-fg-muted)]">Станц олдсонгүй</div>
+              ) : (
+                stations.map((st) => {
+                  const checked = allowedStations.includes(st.cpId);
+                  return (
+                    <label
+                      key={st.id || st.cpId}
+                      className="flex items-center gap-2 p-1.5 rounded hover:bg-[var(--color-surface)] text-xs cursor-pointer"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => toggleStation(st.cpId)}
+                        className="rounded text-emerald-600"
+                      />
+                      <span className="font-medium text-[var(--color-fg)]">{st.name || st.cpId}</span>
+                      <span className="text-[var(--color-fg-subtle)] font-mono text-[11px]">({st.cpId})</span>
+                    </label>
+                  );
+                })
+              )}
             </div>
           )}
         </div>

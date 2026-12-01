@@ -32,7 +32,8 @@ export function ResetPasswordModal({
 
   React.useEffect(() => {
     if (open) {
-      setPassword(generateSecurePassword());
+      // Leave empty so a freshly generated password isn't mistaken for the current one.
+      setPassword('');
       setCopied(false);
     }
   }, [open]);
@@ -87,13 +88,16 @@ export function ResetPasswordModal({
           </div>
         </div>
 
-        <Field label="Шинэ нууц үг *" hint="Хамтрагч байгууллагад дамжуулах нууц үг">
+        <Field
+          label="Шинэ нууц үг *"
+          hint="Одоогийн нууц үг шифрлэгдэж хадгалагддаг тул харах боломжгүй — шинэ нууц үг бичих эсвэл үүсгэнэ үү"
+        >
           <div className="flex items-center gap-2">
             <Input
               type="text"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="Хамгийн багадаа 6 тэмдэгт"
+              placeholder="Шинэ нууц үг оруулах эсвэл баруун товчоор үүсгэх"
               className="font-mono text-sm"
               required
             />
@@ -101,8 +105,11 @@ export function ResetPasswordModal({
               type="button"
               variant="secondary"
               size="sm"
-              onClick={() => setPassword(generateSecurePassword())}
-              title="Шинэ нууц үг үүсгэх"
+              onClick={() => {
+                setPassword(generateSecurePassword());
+                setCopied(false);
+              }}
+              title="Санамсаргүй нууц үг үүсгэх"
               className="shrink-0 h-9 px-2.5"
             >
               <RefreshCw className="h-4 w-4" />
@@ -112,6 +119,7 @@ export function ResetPasswordModal({
               variant="secondary"
               size="sm"
               onClick={handleCopy}
+              disabled={!password}
               title="Хуулах"
               className="shrink-0 h-9 px-2.5"
             >

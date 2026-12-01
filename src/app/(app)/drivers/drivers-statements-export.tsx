@@ -83,6 +83,14 @@ interface BulkStatements {
 
 const sum = <T,>(items: T[], f: (x: T) => number) => Math.round(items.reduce((a, x) => a + f(x), 0) * 100) / 100;
 
+function stripPhonePrefix(phone?: string | null): string {
+  if (!phone) return '';
+  let clean = phone.trim();
+  if (clean.startsWith('+976')) clean = clean.slice(4).trim();
+  else if (clean.startsWith('976') && clean.length > 8) clean = clean.slice(3).trim();
+  return clean;
+}
+
 /** "Бүх жолоочийн хуулга" — many drivers' statements in one Excel workbook. */
 export function DriversStatementsExport() {
   const [open, setOpen] = React.useState(false);
@@ -124,7 +132,7 @@ export function DriversStatementsExport() {
           'Одоогийн үлдэгдэл (₮)',
         ],
         ...D.map((d, i) => [
-          i + 1, d.name, d.phone, d.vehicle, d.cards.join(', '), d.sessions, d.stations.length,
+          i + 1, d.name, stripPhonePrefix(d.phone), d.vehicle, d.cards.join(', '), d.sessions, d.stations.length,
           d.stations.map((s) => s.stationName).join(', '), d.energyKwh, d.cost, d.paidFromWallet, d.paidDirect,
           d.wallet.openingBalance, d.wallet.topups, d.wallet.bonuses, d.wallet.refunds, d.wallet.adjustmentsNet,
           d.wallet.charges, d.wallet.closingBalance, d.wallet.currentBalance,
@@ -148,7 +156,9 @@ export function DriversStatementsExport() {
       const pairs = D.flatMap((d) => d.stations.map((s) => ({ d, s })));
       appendSheet(wb, 'Жолооч × Станц', [
         ['№', 'Жолооч', 'Утас', 'Станц', 'Станц ID', 'Цэнэглэлт', 'Эрчим хүч (кВтц)', 'Дүн (₮)'],
-        ...pairs.map(({ d, s }, i) => [i + 1, d.name, d.phone, s.stationName, s.cpId, s.sessions, s.energyKwh, s.cost]),
+        ...pairs.map(({ d, s }, i) => [
+          i + 1, d.name, stripPhonePrefix(d.phone), s.stationName, s.cpId, s.sessions, s.energyKwh, s.cost,
+        ]),
         [],
         ['НИЙТ', '', '', '', '', sum(pairs, (p) => p.s.sessions), sum(pairs, (p) => p.s.energyKwh), sum(pairs, (p) => p.s.cost)],
       ]);
@@ -161,7 +171,7 @@ export function DriversStatementsExport() {
           'Тариф (₮/кВтц)', 'Дүн (₮)', 'Төлбөр', 'Хэтэвчээс (₮)', 'Шууд (₮)', 'Буцаалт (₮)', 'Төлөв',
         ],
         ...S.map((s, i) => [
-          i + 1, s.id, s.driverName, s.driverPhone, s.stationName, s.connectorId, s.idTag,
+          i + 1, s.id, s.driverName, stripPhonePrefix(s.driverPhone), s.stationName, s.connectorId, s.idTag,
           formatDateTime(s.startTimestamp), formatDateTime(s.stopTimestamp), s.energyKwh, s.tariffPerKwh, s.cost,
           s.paidBy, s.walletPaid, s.directPaid, s.refundAmount, s.status,
         ]),
@@ -177,7 +187,7 @@ export function DriversStatementsExport() {
       appendSheet(wb, 'Хэтэвчний хуулга', [
         ['№', 'Огноо', 'Жолооч', 'Утас', 'Төрөл', 'Орлого (₮)', 'Зарлага (₮)', 'Үлдэгдэл (₮)', 'Сеанс #', 'Станц', 'Төлбөрийн хэрэгсэл', 'Тайлбар'],
         ...L.map((e, i) => [
-          i + 1, formatDateTime(e.at), e.driverName, e.driverPhone, WALLET_ENTRY_LABEL[e.type] ?? e.type,
+          i + 1, formatDateTime(e.at), e.driverName, stripPhonePrefix(e.driverPhone), WALLET_ENTRY_LABEL[e.type] ?? e.type,
           e.delta > 0 ? e.delta : '', e.delta < 0 ? -e.delta : '', e.balanceAfter, e.transactionId, e.stationName,
           e.provider, e.description,
         ]),

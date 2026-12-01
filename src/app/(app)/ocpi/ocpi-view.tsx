@@ -491,7 +491,7 @@ export function OcpiView({ canAdmin = false }: { canAdmin?: boolean }) {
                                         tone={
                                           evse.status === 'AVAILABLE'
                                             ? 'ok'
-                                            : evse.status === 'CHARGING'
+                                            : evse.status === 'CHARGING' || evse.status === 'PREPARING'
                                               ? 'info'
                                               : 'warn'
                                         }
@@ -505,7 +505,7 @@ export function OcpiView({ canAdmin = false }: { canAdmin?: boolean }) {
                                     <Button
                                       size="sm"
                                       variant="secondary"
-                                      disabled={!connected || evse.status !== 'AVAILABLE'}
+                                      disabled={!connected || (evse.status !== 'AVAILABLE' && evse.status !== 'PREPARING')}
                                       onClick={() => setStartTarget({ locationId: loc.locationId, evseUid: evse.uid })}
                                     >
                                       <Play className="h-3 w-3" /> Эхлүүлэх

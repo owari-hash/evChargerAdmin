@@ -153,6 +153,8 @@ export function OcpiView({ canAdmin = false }: { canAdmin?: boolean }) {
 
   const [startTarget, setStartTarget] = React.useState<{ locationId: string; evseUid: string } | null>(null);
   const [startTokenUid, setStartTokenUid] = React.useState('TEST-ADMIN-01');
+  const [stopModalOpen, setStopModalOpen] = React.useState(false);
+  const [manualStopSessionId, setManualStopSessionId] = React.useState('');
   const [editTarget, setEditTarget] = React.useState<OcpiLocationItem | null>(null);
   const [editCustomName, setEditCustomName] = React.useState('');
 
@@ -389,17 +391,30 @@ export function OcpiView({ canAdmin = false }: { canAdmin?: boolean }) {
               </Button>
             ))}
           </div>
-          {tab !== 'commands' && (
-            <Button
-              size="sm"
-              variant="secondary"
-              disabled={!connected || busy !== null}
-              onClick={() => handleSync(tab)}
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${busy === `sync-${tab}` ? 'animate-spin' : ''}`} />
-              Синк хийх
-            </Button>
-          )}
+          <div className="flex items-center gap-2">
+            {tab === 'sessions' && (
+              <Button
+                size="sm"
+                variant="danger"
+                disabled={!connected || busy !== null}
+                onClick={() => setStopModalOpen(true)}
+              >
+                <Square className="h-3.5 w-3.5" />
+                STOP_SESSION
+              </Button>
+            )}
+            {tab !== 'commands' && (
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={!connected || busy !== null}
+                onClick={() => handleSync(tab)}
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${busy === `sync-${tab}` ? 'animate-spin' : ''}`} />
+                Синк хийх
+              </Button>
+            )}
+          </div>
         </div>
 
         <TableWrap>
@@ -686,6 +701,38 @@ export function OcpiView({ canAdmin = false }: { canAdmin?: boolean }) {
             </Button>
             <Button type="submit" variant="primary" disabled={busy === 'start'}>
               <Play className="h-4 w-4" /> START_SESSION илгээх
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal open={stopModalOpen} onClose={() => setStopModalOpen(false)} title="STOP_SESSION илгээх">
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            const sid = manualStopSessionId.trim();
+            if (!sid) return;
+            await handleStopSession(sid);
+            setManualStopSessionId('');
+            setStopModalOpen(false);
+          }}
+          className="space-y-4"
+        >
+          <div className="space-y-1.5">
+            <label className="text-xs font-medium">Session ID</label>
+            <Input
+              required
+              value={manualStopSessionId}
+              onChange={(e) => setManualStopSessionId(e.target.value)}
+              placeholder="Жишээ нь: 4471"
+            />
+          </div>
+          <div className="flex items-center justify-end gap-2">
+            <Button type="button" variant="ghost" onClick={() => setStopModalOpen(false)}>
+              Болих
+            </Button>
+            <Button type="submit" variant="danger" disabled={busy !== null}>
+              <Square className="h-4 w-4" /> STOP_SESSION илгээх
             </Button>
           </div>
         </form>

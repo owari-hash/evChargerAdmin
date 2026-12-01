@@ -75,6 +75,7 @@ interface OcpiLocationItem {
   locationId: string;
   name?: string;
   customName?: string;
+  mappedCpId?: string;
   address?: string;
   city?: string;
   evses?: Array<{
@@ -157,6 +158,7 @@ export function OcpiView({ canAdmin = false }: { canAdmin?: boolean }) {
   const [manualStopSessionId, setManualStopSessionId] = React.useState('');
   const [editTarget, setEditTarget] = React.useState<OcpiLocationItem | null>(null);
   const [editCustomName, setEditCustomName] = React.useState('');
+  const [editMappedCpId, setEditMappedCpId] = React.useState('');
 
   const { data: statusData, mutate: mutateStatus } = useSWR<OcpiStatusResponse>(
     apiUrl('ocpi/status'),
@@ -259,6 +261,7 @@ export function OcpiView({ canAdmin = false }: { canAdmin?: boolean }) {
     await runAction(`rename-${editTarget.locationId}`, async () => {
       await api.patch(`ocpi/locations/${encodeURIComponent(editTarget.locationId)}`, {
         customName: editCustomName.trim() || null,
+        mappedCpId: editMappedCpId.trim() || null,
       });
       toast.success('Станцын нэр хадгалагдлаа');
       setEditTarget(null);
@@ -469,6 +472,7 @@ export function OcpiView({ canAdmin = false }: { canAdmin?: boolean }) {
                                 onClick={() => {
                                   setEditTarget(loc);
                                   setEditCustomName(loc.customName ?? loc.name ?? '');
+                                  setEditMappedCpId(loc.mappedCpId ?? '');
                                 }}
                               >
                                 <Pencil className="h-3 w-3" /> Нэр засах
@@ -760,6 +764,18 @@ export function OcpiView({ canAdmin = false }: { canAdmin?: boolean }) {
             />
             <p className="text-[11px] text-[var(--color-fg-muted)]">
               Хоосон үлдээж хадгалбал гуравдагч талын анхны нэрээр харагдана. OCPI синк хийхэд энэ нэр устахгүй.
+            </p>
+          </div>
+          <div className="space-y-1.5">
+            <label className="text-xs font-medium">Хуучин Eplug Station ID (QR шилжүүлэх — заавал биш)</label>
+            <Input
+              value={editMappedCpId}
+              onChange={(e) => setEditMappedCpId(e.target.value)}
+              placeholder="Жишээ нь: CP001 эсвэл EPLUG-01"
+              maxLength={120}
+            />
+            <p className="text-[11px] text-[var(--color-fg-muted)]">
+              Хэрэв энэ станц дээр хуучин Eplug-ийн QR наалт байгаа бол хуучин cpId-г нь энд бичнэ үү — QR уншуулахад автоматаар энэ OCPI станц руу орно.
             </p>
           </div>
           <div className="flex items-center justify-end gap-2">

@@ -62,7 +62,7 @@ export function StationName({
 
   const targetLink = station?.id || id;
 
-  if (!link) {
+  if (!link || !targetLink) {
     return (
       <span
         className={cn('inline-flex max-w-full min-w-0 text-xs', className)}

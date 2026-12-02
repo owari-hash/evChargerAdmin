@@ -457,7 +457,11 @@ export function TransactionsView({
                           <TD align="left">
                             <div className="max-w-[200px] truncate text-left">
                               <Link
-                                href={`/charge-points/${encodeURIComponent(tx.chargePointId)}`}
+                                href={
+                                  tx.chargePointId
+                                    ? `/charge-points/${encodeURIComponent(tx.chargePointId)}`
+                                    : '/ocpi'
+                                }
                                 className="font-medium text-[var(--color-fg)] hover:text-[var(--color-brand)] hover:underline truncate block"
                                 title={tx.chargePointName || tx.cpId}
                               >

@@ -94,6 +94,21 @@ export function ReceiptModal({
                 <span className="font-mono">{receipt.customerNo}</span>
               </div>
             )}
+            {receipt.easyRegister && (
+              <div className="flex justify-between gap-3">
+                <span className="text-[var(--color-fg-muted)]">Хялбар бүртгэл:</span>
+                <span
+                  className={`text-right ${receipt.easyRegister.success ? 'text-[var(--color-ok)]' : 'text-[var(--color-danger)]'}`}
+                >
+                  {receipt.easyRegister.success ? 'Иргэний И-Баримтад бүртгэгдсэн' : 'Бүртгэгдээгүй'}
+                  {receipt.easyRegister.message && !receipt.easyRegister.success && (
+                    <span className="block text-[10px] text-[var(--color-fg-subtle)]">
+                      {receipt.easyRegister.message}
+                    </span>
+                  )}
+                </span>
+              </div>
+            )}
             {receipt.driver?.phone && !receipt.customerNo && (
               <div className="flex justify-between">
                 <span className="text-[var(--color-fg-muted)]">Жолоочийн утас:</span>

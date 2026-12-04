@@ -31,6 +31,8 @@ export interface EbarimtReceiptRow {
   driver?: { name?: string; phone?: string } | null;
   rawResponse?: unknown;
   returnResponse?: unknown;
+  /** Хялбар бүртгэл: whether ITC approveQr put this receipt in the citizen's account. */
+  easyRegister?: { customerNo?: string; success?: boolean; message?: string; at?: string };
 }
 
 export function ReturnConfirmModal({

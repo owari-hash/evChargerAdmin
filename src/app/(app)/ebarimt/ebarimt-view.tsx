@@ -281,6 +281,17 @@ export function EbarimtView({
                         <Badge tone={isB2B ? 'brand' : 'idle'} className="text-[11px]">
                           {isB2B ? 'ААН' : 'Иргэн'}
                         </Badge>
+                        {row.easyRegister && (
+                          <div className="mt-1">
+                            <Badge
+                              tone={row.easyRegister.success ? 'ok' : 'danger'}
+                              className="text-[10px]"
+                              title={row.easyRegister.message}
+                            >
+                              {row.easyRegister.success ? 'Хялбар ✓' : 'Хялбар ✗'}
+                            </Badge>
+                          </div>
+                        )}
                       </TD>
                       <TD className="whitespace-nowrap text-center">
                         {row.receiptId ? (

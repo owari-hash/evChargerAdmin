@@ -27,6 +27,7 @@ interface AntigravityStatusResponse {
     mcpConnected: boolean;
     lastStatusNote?: string;
   };
+  hasFigmaToken: boolean;
   agyInstalled: boolean;
   agyVersion: string;
   mcpConfigured: boolean;
@@ -88,6 +89,7 @@ export function AntigravityStudio({
 
   const [figmaFileKey, setFigmaFileKey] = React.useState('');
   const [figmaMcpUrl, setFigmaMcpUrl] = React.useState('https://mcp.figma.com/mcp');
+  const [figmaToken, setFigmaToken] = React.useState('');
   const [autoConnectMcp, setAutoConnectMcp] = React.useState(true);
   const [requireApproval, setRequireApproval] = React.useState(true);
   const [prompt, setPrompt] = React.useState('');
@@ -126,9 +128,11 @@ export function AntigravityStudio({
       await api.put('antigravity/config', {
         figmaFileKey: figmaFileKey.trim(),
         figmaMcpUrl: figmaMcpUrl.trim(),
+        ...(figmaToken.trim() ? { figmaToken: figmaToken.trim() } : {}),
         autoConnectMcp,
         requireApproval,
       });
+      setFigmaToken('');
       toast.success('Antigravity & Figma тохиргоо хадгалагдлаа');
       await mutateStatus();
     } catch (err) {
@@ -143,7 +147,9 @@ export function AntigravityStudio({
     try {
       const res = await api.post<{ connected: boolean; note: string }>('antigravity/mcp/connect', {
         figmaMcpUrl: figmaMcpUrl.trim(),
+        ...(figmaToken.trim() ? { figmaToken: figmaToken.trim() } : {}),
       });
+      setFigmaToken('');
       toast.success(res.note || 'Figma MCP холбогдлоо');
       await mutateStatus();
     } catch (err) {
@@ -268,14 +274,18 @@ export function AntigravityStudio({
                   ? `agy: ${statusData.agyVersion || 'Бэлэн'}`
                   : 'agy CLI суулгаагүй'}
               </Badge>
-              <Badge tone={statusData?.mcpConfigured ? 'ok' : 'warn'}>
-                {statusData?.mcpConfigured ? 'Figma MCP: Холбогдсон' : 'Figma MCP: Холбогдоогүй'}
+              <Badge tone={statusData?.mcpConfigured && statusData?.hasFigmaToken ? 'ok' : 'warn'}>
+                {statusData?.mcpConfigured
+                  ? statusData?.hasFigmaToken
+                    ? 'Figma MCP: Холбогдсон'
+                    : 'Figma MCP: Токен дутуу'
+                  : 'Figma MCP: Холбогдоогүй'}
               </Badge>
             </div>
           }
         />
         <CardBody className="space-y-3">
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-4">
             <Field label="Figma File Key">
               <Input
                 value={figmaFileKey}
@@ -288,6 +298,14 @@ export function AntigravityStudio({
                 value={figmaMcpUrl}
                 onChange={(e) => setFigmaMcpUrl(e.target.value)}
                 placeholder="https://mcp.figma.com/mcp"
+              />
+            </Field>
+            <Field label="Figma Access Token (figd_...)">
+              <Input
+                type="password"
+                value={figmaToken}
+                onChange={(e) => setFigmaToken(e.target.value)}
+                placeholder={statusData?.hasFigmaToken ? '•••••••• (хадгалсан)' : 'figd_...'}
               />
             </Field>
             <Field label="Автомат холболт & Зөвшөөрөл">

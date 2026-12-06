@@ -68,7 +68,7 @@ interface FacebookPostItem {
   caption: string;
   imageUrl?: string;
   status: 'GENERATING' | 'DRAFT' | 'SCHEDULED' | 'PUBLISHED' | 'FAILED';
-  source: 'ADMIN_GEMINI' | 'N8N';
+  source: 'ADMIN_GEMINI' | 'ADMIN_MANUAL' | 'N8N';
   fbPostId?: string;
   fbPermalink?: string;
   error?: string;
@@ -116,12 +116,19 @@ export function FacebookView() {
   const [busy, setBusy] = React.useState<string | null>(null);
 
   // Studio state
+  const [composerMode, setComposerMode] = React.useState<'ai' | 'manual'>('ai');
   const [topic, setTopic] = React.useState(TOPIC_PRESETS[0]);
   const [customPrompt, setCustomPrompt] = React.useState('');
   const [tone, setTone] = React.useState<'friendly' | 'professional' | 'promo'>('friendly');
   const [generateImage, setGenerateImage] = React.useState(true);
   const [activeDraft, setActiveDraft] = React.useState<FacebookPostItem | null>(null);
   const [draftCaption, setDraftCaption] = React.useState('');
+
+  // Manual post composer state
+  const [manualTopic, setManualTopic] = React.useState('');
+  const [manualCaption, setManualCaption] = React.useState('');
+  const [manualImageFile, setManualImageFile] = React.useState<File | null>(null);
+  const [manualImagePreview, setManualImagePreview] = React.useState<string | null>(null);
 
   // Config state
   const [pageId, setPageId] = React.useState('');
@@ -233,6 +240,52 @@ export function FacebookView() {
         toast.success('Gemini AI пост ба зураг бэлэн боллоо');
       }
       await mutatePosts();
+    });
+  }
+
+  function handleSelectManualImage(file: File | null) {
+    if (manualImagePreview) URL.revokeObjectURL(manualImagePreview);
+    setManualImageFile(file);
+    setManualImagePreview(file ? URL.createObjectURL(file) : null);
+  }
+
+  async function handleCreateManual(publishImmediately: boolean) {
+    if (!manualCaption.trim()) {
+      toast.error('Постын текст оруулна уу');
+      return;
+    }
+    await runAction(publishImmediately ? 'manual-publish' : 'manual-draft', async () => {
+      const form = new FormData();
+      form.append('caption', manualCaption.trim());
+      if (manualTopic.trim()) form.append('topic', manualTopic.trim());
+      form.append('publishImmediately', String(publishImmediately));
+      if (manualImageFile) form.append('image', manualImageFile);
+
+      const res = await fetch(apiUrl('facebook/posts'), {
+        method: 'POST',
+        body: form,
+        cache: 'no-store',
+      });
+      const payload = (await res.json().catch(() => ({}))) as {
+        post?: FacebookPostItem;
+        error?: string;
+      };
+      if (!res.ok || !payload.post) {
+        throw new Error(payload.error || `Пост хадгалж чадсангүй (${res.status})`);
+      }
+
+      setActiveDraft(payload.post);
+      setDraftCaption(payload.post.caption);
+      setManualTopic('');
+      setManualCaption('');
+      handleSelectManualImage(null);
+      toast.success(
+        publishImmediately
+          ? 'Пост Facebook Page рүү амжилттай нийтлэгдлээ'
+          : 'Гар аргаар нэмсэн пост ноорог хадгалагдлаа',
+      );
+      await mutatePosts();
+      if (publishImmediately) await mutateCfg();
     });
   }
 
@@ -426,14 +479,113 @@ export function FacebookView() {
       {/* ================================================================= */}
       {tab === 'studio' && (
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-          {/* Left: Prompt & Generation Controls */}
+          {/* Left: Prompt & Generation Controls OR Manual Post */}
           <Card>
             <CardHeader
-              title="Gemini AI Контент Үүсгэгч"
-              description="Сүлжээний бодит өгөгдлөөс суурилсан Монгол пост + AI зураг"
+              title={composerMode === 'ai' ? 'Gemini AI Контент Үүсгэгч' : 'Гар аргаар пост нэмэх'}
+              description={
+                composerMode === 'ai'
+                  ? 'Сүлжээний бодит өгөгдлөөс суурилсан Монгол пост + AI зураг'
+                  : 'Өөрийн бэлдсэн текст болон постер зургийг оруулж нийтлэх'
+              }
             />
             <CardBody>
-              <form onSubmit={handleGenerate} className="space-y-4">
+              <div className="mb-4 grid grid-cols-2 gap-1.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-2)] p-1">
+                <button
+                  type="button"
+                  onClick={() => setComposerMode('ai')}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                    composerMode === 'ai'
+                      ? 'bg-[var(--color-surface)] text-[var(--color-fg)] shadow-sm'
+                      : 'text-[var(--color-fg-muted)] hover:text-[var(--color-fg)]'
+                  }`}
+                >
+                  ✨ Gemini AI
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setComposerMode('manual')}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                    composerMode === 'manual'
+                      ? 'bg-[var(--color-surface)] text-[var(--color-fg)] shadow-sm'
+                      : 'text-[var(--color-fg-muted)] hover:text-[var(--color-fg)]'
+                  }`}
+                >
+                  ✍️ Гар аргаар
+                </button>
+              </div>
+
+              {composerMode === 'manual' ? (
+                <div className="space-y-4">
+                  <Field label="Гарчиг / Тэмдэглэл (заавал биш)">
+                    <Input
+                      value={manualTopic}
+                      onChange={(e) => setManualTopic(e.target.value)}
+                      placeholder="Ж: eplug.mn × charger.mn хамтын ажиллагаа"
+                    />
+                  </Field>
+
+                  <Field label="Постын текст (Caption)">
+                    <textarea
+                      rows={5}
+                      value={manualCaption}
+                      onChange={(e) => setManualCaption(e.target.value)}
+                      placeholder="Facebook дээр гарах постын текстийг энд бичнэ үү..."
+                      className="w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm text-[var(--color-fg)] outline-none focus:border-[var(--color-brand)]"
+                    />
+                  </Field>
+
+                  <Field label="Постер / Зураг оруулах (заавал биш, 5MB хүртэл)">
+                    <div className="space-y-2">
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp,image/gif"
+                        onChange={(e) => handleSelectManualImage(e.target.files?.[0] ?? null)}
+                        className="block w-full text-xs text-[var(--color-fg-muted)] file:mr-3 file:rounded-lg file:border file:border-[var(--color-border)] file:bg-[var(--color-surface-2)] file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-[var(--color-fg)] hover:file:bg-[var(--color-surface)]"
+                      />
+                      {manualImagePreview && (
+                        <div className="relative overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-2)]">
+                          <img
+                            src={manualImagePreview}
+                            alt="Сонгосон зураг"
+                            className="max-h-56 w-full object-contain"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleSelectManualImage(null)}
+                            className="absolute right-2 top-2 rounded-lg bg-black/70 px-2 py-1 text-[11px] font-medium text-white hover:bg-black"
+                          >
+                            Зураг арилгах
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </Field>
+
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      disabled={busy !== null}
+                      onClick={() => handleCreateManual(false)}
+                      className="flex-1 justify-center"
+                    >
+                      {busy === 'manual-draft' ? 'Хадгалж байна...' : 'Ноорог хадгалах'}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="primary"
+                      disabled={busy !== null}
+                      onClick={() => handleCreateManual(true)}
+                      className="flex-1 justify-center"
+                    >
+                      <Send className="h-4 w-4" />
+                      {busy === 'manual-publish' ? 'Нийтэлж байна...' : 'Шууд нийтлэх'}
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <form onSubmit={handleGenerate} className="space-y-4">
                 <div className="space-y-2">
                   <label className="text-xs font-medium text-[var(--color-fg-muted)]">
                     Бэлэн сэдвүүд (1 товшилтоор сонгох)
@@ -512,6 +664,7 @@ export function FacebookView() {
                     : 'AI Текст & Зураг үүсгэх'}
                 </Button>
               </form>
+              )}
             </CardBody>
           </Card>
 
@@ -716,8 +869,20 @@ export function FacebookView() {
                         )}
                       </TD>
                       <TD>
-                        <Badge tone={p.source === 'N8N' ? 'info' : 'brand'}>
-                          {p.source === 'N8N' ? 'n8n Auto' : 'Gemini Studio'}
+                        <Badge
+                          tone={
+                            p.source === 'N8N'
+                              ? 'info'
+                              : p.source === 'ADMIN_MANUAL'
+                              ? 'ok'
+                              : 'brand'
+                          }
+                        >
+                          {p.source === 'N8N'
+                            ? 'n8n Auto'
+                            : p.source === 'ADMIN_MANUAL'
+                            ? 'Гар аргаар'
+                            : 'Gemini Studio'}
                         </Badge>
                       </TD>
                       <TD>

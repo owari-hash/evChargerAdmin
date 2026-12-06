@@ -19,6 +19,7 @@ import {
   Workflow,
 } from 'lucide-react';
 import { api, apiUrl, fetcher } from '@/lib/client';
+import { AntigravityStudio } from './antigravity-studio';
 import { formatDateTime } from '@/lib/format';
 import { StatCard, StatGrid } from '@/components/stat-card';
 import { Badge, Button, Card, CardBody, CardHeader, Field, Input, Select } from '@/components/ui/primitives';
@@ -115,7 +116,7 @@ function resolveMediaUrl(url: string): string {
 }
 
 export function FacebookView() {
-  const [tab, setTab] = React.useState<'studio' | 'history' | 'interactions' | 'settings'>('studio');
+  const [tab, setTab] = React.useState<'studio' | 'antigravity' | 'history' | 'interactions' | 'settings'>('studio');
   const [busy, setBusy] = React.useState<string | null>(null);
 
   // Studio state
@@ -489,10 +490,20 @@ export function FacebookView() {
             ) : undefined,
           },
           { key: 'settings', label: '⚙️ Facebook & Автоматжуулалт' },
+          { key: 'antigravity', label: '🤖 Antigravity & Figma' },
         ]}
         value={tab}
         onChange={(k) => setTab(k as typeof tab)}
       />
+
+      {tab === 'antigravity' && (
+        <AntigravityStudio
+          onPostCreated={async () => {
+            await mutatePosts();
+            await mutateCfg();
+          }}
+        />
+      )}
 
       {/* ================================================================= */}
       {/* TAB 1: GEMINI AI STUDIO                                           */}

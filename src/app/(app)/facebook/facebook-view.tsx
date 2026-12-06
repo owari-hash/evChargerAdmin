@@ -331,6 +331,23 @@ export function FacebookView() {
     });
   }
 
+  async function handleRepublish(postId: string) {
+    await runAction(`repub-${postId}`, async () => {
+      const res = await api.post<{ post: FacebookPostItem; oldDeleted?: boolean }>(
+        `facebook/posts/${postId}/republish`,
+        {},
+      );
+      if (activeDraft?.id === postId) setActiveDraft(res.post);
+      toast.success(
+        res.oldDeleted
+          ? 'Хуучин пост устгагдаж, шинээр нийтлэгдлээ'
+          : 'Facebook Page рүү шинээр нийтлэгдлээ',
+      );
+      await mutatePosts();
+      await mutateCfg();
+    });
+  }
+
   async function handleSendN8n(postId: string) {
     await runAction(`n8n-${postId}`, async () => {
       await api.post(`facebook/posts/${postId}/send-n8n`, {});
@@ -929,7 +946,7 @@ export function FacebookView() {
                           >
                             Засах
                           </Button>
-                          {p.status !== 'PUBLISHED' && (
+                          {p.status !== 'PUBLISHED' ? (
                             <Button
                               size="sm"
                               variant="secondary"
@@ -937,6 +954,15 @@ export function FacebookView() {
                               onClick={() => handlePublish(p.id)}
                             >
                               Нийтлэх
+                            </Button>
+                          ) : (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              disabled={busy !== null}
+                              onClick={() => handleRepublish(p.id)}
+                            >
+                              {busy === `repub-${p.id}` ? 'Нийтэлж байна...' : 'Дахин нийтлэх'}
                             </Button>
                           )}
                           {p.fbPermalink && (

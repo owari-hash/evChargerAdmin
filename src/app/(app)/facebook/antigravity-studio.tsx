@@ -23,6 +23,7 @@ interface AntigravityStatusResponse {
     figmaFileKey: string;
     figmaMcpUrl: string;
     autoConnectMcp: boolean;
+    requireApproval: boolean;
     mcpConnected: boolean;
     lastStatusNote?: string;
   };
@@ -35,7 +36,8 @@ interface AntigravityMessageItem {
   id: string;
   role: 'user' | 'assistant' | 'system';
   content: string;
-  status: 'PENDING' | 'DONE' | 'ERROR';
+  status: 'PENDING' | 'AWAITING_APPROVAL' | 'DONE' | 'ERROR';
+  deniedActions?: string[];
   assetIds?: string[];
   createdAt: string;
 }
@@ -87,6 +89,7 @@ export function AntigravityStudio({
   const [figmaFileKey, setFigmaFileKey] = React.useState('');
   const [figmaMcpUrl, setFigmaMcpUrl] = React.useState('https://mcp.figma.com/mcp');
   const [autoConnectMcp, setAutoConnectMcp] = React.useState(true);
+  const [requireApproval, setRequireApproval] = React.useState(true);
   const [prompt, setPrompt] = React.useState('');
   const [busy, setBusy] = React.useState<string | null>(null);
 
@@ -100,6 +103,7 @@ export function AntigravityStudio({
     setFigmaFileKey(c.figmaFileKey || '');
     setFigmaMcpUrl(c.figmaMcpUrl || 'https://mcp.figma.com/mcp');
     setAutoConnectMcp(Boolean(c.autoConnectMcp));
+    setRequireApproval(c.requireApproval !== false);
   }, [statusData]);
 
   const messages = React.useMemo(() => msgData?.items ?? [], [msgData]);
@@ -123,6 +127,7 @@ export function AntigravityStudio({
         figmaFileKey: figmaFileKey.trim(),
         figmaMcpUrl: figmaMcpUrl.trim(),
         autoConnectMcp,
+        requireApproval,
       });
       toast.success('Antigravity & Figma тохиргоо хадгалагдлаа');
       await mutateStatus();
@@ -161,6 +166,18 @@ export function AntigravityStudio({
       await mutateMessages();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Команд илгээж чадсангүй');
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleDecision(messageId: string, approve: boolean) {
+    setBusy(`dec-${messageId}`);
+    try {
+      await api.post(`antigravity/messages/${messageId}/decision`, { approve });
+      await mutateMessages();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Алдаа гарлаа');
     } finally {
       setBusy(null);
     }
@@ -273,16 +290,27 @@ export function AntigravityStudio({
                 placeholder="https://mcp.figma.com/mcp"
               />
             </Field>
-            <Field label="Автомат холболт">
-              <label className="flex h-9 items-center gap-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] px-3 text-xs cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={autoConnectMcp}
-                  onChange={(e) => setAutoConnectMcp(e.target.checked)}
-                  className="accent-[var(--color-brand)]"
-                />
-                <span>Figma MCP автоматаар холбох</span>
-              </label>
+            <Field label="Автомат холболт & Зөвшөөрөл">
+              <div className="flex flex-wrap gap-3 pt-1">
+                <label className="flex h-9 items-center gap-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] px-3 text-xs cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={autoConnectMcp}
+                    onChange={(e) => setAutoConnectMcp(e.target.checked)}
+                    className="accent-[var(--color-brand)]"
+                  />
+                  <span>Figma MCP автоматаар</span>
+                </label>
+                <label className="flex h-9 items-center gap-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] px-3 text-xs cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={requireApproval}
+                    onChange={(e) => setRequireApproval(e.target.checked)}
+                    className="accent-[var(--color-brand)]"
+                  />
+                  <span>Зөвшөөрөл асуух</span>
+                </label>
+              </div>
             </Field>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -366,6 +394,26 @@ export function AntigravityStudio({
                       <span>{m.status === 'PENDING' ? 'Ажиллаж байна...' : formatDateTime(m.createdAt)}</span>
                     </div>
                     {m.content}
+                    {m.status === 'AWAITING_APPROVAL' && (
+                      <div className="mt-2.5 flex flex-wrap gap-2">
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          disabled={busy !== null}
+                          onClick={() => handleDecision(m.id, true)}
+                        >
+                          Зөвшөөрөх (Allow)
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={busy !== null}
+                          onClick={() => handleDecision(m.id, false)}
+                        >
+                          Татгалзах (Decline)
+                        </Button>
+                      </div>
+                    )}
                   </div>
                 ))
               )}

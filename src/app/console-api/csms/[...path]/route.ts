@@ -77,12 +77,13 @@ async function handler(req: NextRequest, ctx: Ctx): Promise<NextResponse> {
     return new NextResponse(null, { status: upstream.status });
   }
 
-  const text = await upstream.text();
-  return new NextResponse(text, {
+  const contentType = upstream.headers.get('content-type') ?? 'application/json';
+  const buf = await upstream.arrayBuffer();
+  return new NextResponse(buf, {
     status: upstream.status,
     headers: {
-      'content-type': upstream.headers.get('content-type') ?? 'application/json',
-      'cache-control': 'no-store',
+      'content-type': contentType,
+      'cache-control': contentType.startsWith('image/') ? 'public, max-age=86400' : 'no-store',
     },
   });
 }

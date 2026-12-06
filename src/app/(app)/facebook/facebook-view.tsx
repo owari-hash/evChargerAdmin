@@ -71,6 +71,9 @@ interface FacebookPostItem {
   source: 'ADMIN_GEMINI' | 'ADMIN_MANUAL' | 'N8N';
   fbPostId?: string;
   fbPermalink?: string;
+  fbIsPublished?: boolean;
+  fbIsHidden?: boolean;
+  fbVerifiedAt?: string;
   error?: string;
   publishedAt?: string;
   createdAt: string;
@@ -752,6 +755,18 @@ export function FacebookView() {
                           alt={activeDraft.topic}
                           className="w-full max-h-72 object-cover"
                         />
+                      </div>
+                    </div>
+                  )}
+
+                  {activeDraft.status === 'PUBLISHED' && (
+                    <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 p-3 text-xs space-y-1">
+                      <div className="font-semibold text-emerald-400">
+                        Graph API: {activeDraft.fbIsPublished === false ? 'Unpublished' : 'Published'}
+                        {activeDraft.fbIsHidden ? ' · Hidden' : ' · Not hidden'}
+                      </div>
+                      <div className="text-[var(--color-fg-muted)]">
+                        Анхаар: Meta App нь Development/Unpublished горимд байвал зөвхөн App Role-той хэрэглэгчид л харагдана. Олон нийтэд харуулахын тулд Meta App-аа Live (Publish) горимд шилжүүлнэ үү.
                       </div>
                     </div>
                   )}

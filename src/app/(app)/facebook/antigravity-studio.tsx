@@ -5,6 +5,8 @@ import useSWR from 'swr';
 import { toast } from 'sonner';
 import {
   Bot,
+  Download,
+  Film,
   Image as ImageIcon,
   Link2,
   RefreshCw,
@@ -12,6 +14,7 @@ import {
   Sparkles,
   Trash2,
   Upload,
+  Volume2,
 } from 'lucide-react';
 import { api, apiUrl, fetcher } from '@/lib/client';
 import { formatDateTime } from '@/lib/format';
@@ -55,6 +58,20 @@ interface FigmaLibraryAssetItem {
   createdAt: string;
 }
 
+interface ReelFileItem {
+  file: string;
+  sizeMB: number;
+  updatedAt?: string;
+}
+
+interface ReelStatusResponse {
+  online: boolean;
+  port: number;
+  mcpConfigured: boolean;
+  compositions: string[];
+  renderedFiles: ReelFileItem[];
+}
+
 function resolveLibraryMediaUrl(url: string): string {
   const match = url.match(/\/antigravity\/media\/([^/?#]+)/);
   if (match?.[1]) {
@@ -86,6 +103,13 @@ export function AntigravityStudio({
     apiUrl('antigravity/library'),
     fetcher,
   );
+  const { data: reelData, mutate: mutateReel } = useSWR<ReelStatusResponse>(
+    apiUrl('antigravity/reel/status'),
+    fetcher,
+  );
+
+  const [selectedReelComp, setSelectedReelComp] = React.useState('EplugReel');
+  const [activeReelFile, setActiveReelFile] = React.useState<string | null>(null);
 
   const [figmaFileKey, setFigmaFileKey] = React.useState('');
   const [figmaMcpUrl, setFigmaMcpUrl] = React.useState('https://mcp.figma.com/mcp');
@@ -119,7 +143,50 @@ export function AntigravityStudio({
       void mutateMessages();
       void mutateLibrary();
     }, 2500);
-    return () => clearInterval(timer);
+    async function handleConnectReelMcp() {
+    setBusy('reel-connect');
+    try {
+      await api.post(apiUrl('antigravity/reel/connect'));
+      toast.success('Reel Maker MCP (9001) холбогдлоо.');
+      await mutateReel();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Reel MCP холбоход алдаа гарлаа');
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleGenerateReelSfx() {
+    setBusy('reel-sfx');
+    try {
+      await api.post(apiUrl('antigravity/reel/sfx'));
+      toast.success('Reel дууны эффект (SFX) шинэчлэгдлээ.');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'SFX үүсгэхэд алдаа гарлаа');
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleRenderReel() {
+    setBusy('reel-render');
+    try {
+      const comp = selectedReelComp || reelData?.compositions?.[0] || 'EplugReel';
+      const res = await api.post<{ file?: string; sizeMB?: number }>(
+        apiUrl('antigravity/reel/render'),
+        { compositionId: comp, outputFile: `${comp.toLowerCase()}.mp4` },
+      );
+      toast.success(`Рендер амжилттай (${res.sizeMB ?? '?'} MB).`);
+      if (res.file) setActiveReelFile(res.file);
+      await mutateReel();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Видео рендер хийхэд алдаа гарлаа');
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return () => clearInterval(timer);
   }, [hasPending, mutateMessages, mutateLibrary]);
 
   async function handleSaveConfig() {
@@ -255,6 +322,49 @@ export function AntigravityStudio({
       await api.del(`antigravity/library/${assetId}`);
       if (selectedAssetId === assetId) setSelectedAssetId(null);
       await mutateLibrary();
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleConnectReelMcp() {
+    setBusy('reel-connect');
+    try {
+      await api.post(apiUrl('antigravity/reel/connect'));
+      toast.success('Reel Maker MCP (9001) холбогдлоо.');
+      await mutateReel();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Reel MCP холбоход алдаа гарлаа');
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleGenerateReelSfx() {
+    setBusy('reel-sfx');
+    try {
+      await api.post(apiUrl('antigravity/reel/sfx'));
+      toast.success('Reel дууны эффект (SFX) шинэчлэгдлээ.');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'SFX үүсгэхэд алдаа гарлаа');
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleRenderReel() {
+    setBusy('reel-render');
+    try {
+      const comp = selectedReelComp || reelData?.compositions?.[0] || 'EplugReel';
+      const res = await api.post<{ file?: string; sizeMB?: number }>(
+        apiUrl('antigravity/reel/render'),
+        { compositionId: comp, outputFile: `${comp.toLowerCase()}.mp4` },
+      );
+      toast.success(`Рендер амжилттай (${res.sizeMB ?? '?'} MB).`);
+      if (res.file) setActiveReelFile(res.file);
+      await mutateReel();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Видео рендер хийхэд алдаа гарлаа');
     } finally {
       setBusy(null);
     }
@@ -484,7 +594,50 @@ export function AntigravityStudio({
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 {assets.map((asset) => {
                   const isSelected = selectedAssetId === asset.id;
-                  return (
+                  async function handleConnectReelMcp() {
+    setBusy('reel-connect');
+    try {
+      await api.post(apiUrl('antigravity/reel/connect'));
+      toast.success('Reel Maker MCP (9001) холбогдлоо.');
+      await mutateReel();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Reel MCP холбоход алдаа гарлаа');
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleGenerateReelSfx() {
+    setBusy('reel-sfx');
+    try {
+      await api.post(apiUrl('antigravity/reel/sfx'));
+      toast.success('Reel дууны эффект (SFX) шинэчлэгдлээ.');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'SFX үүсгэхэд алдаа гарлаа');
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleRenderReel() {
+    setBusy('reel-render');
+    try {
+      const comp = selectedReelComp || reelData?.compositions?.[0] || 'EplugReel';
+      const res = await api.post<{ file?: string; sizeMB?: number }>(
+        apiUrl('antigravity/reel/render'),
+        { compositionId: comp, outputFile: `${comp.toLowerCase()}.mp4` },
+      );
+      toast.success(`Рендер амжилттай (${res.sizeMB ?? '?'} MB).`);
+      if (res.file) setActiveReelFile(res.file);
+      await mutateReel();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Видео рендер хийхэд алдаа гарлаа');
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
                     <div
                       key={asset.id}
                       className="overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-2)] flex flex-col"
@@ -574,6 +727,128 @@ export function AntigravityStudio({
           </CardBody>
         </Card>
       </div>
+
+      {/* Reel Maker Studio (Port 9001) */}
+      <Card>
+        <CardHeader
+          title="Reel Maker Studio (9001)"
+          description="Сервер дээрх Remotion + FFmpeg 9:16 видео рендер"
+          actions={
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge tone={reelData?.online ? 'ok' : 'danger'}>
+                {reelData?.online ? `Online (${reelData.port})` : 'Offline (9001)'}
+              </Badge>
+              <Badge tone={reelData?.mcpConfigured ? 'brand' : 'warn'}>
+                {reelData?.mcpConfigured ? 'MCP холбогдсон' : 'MCP холбоогүй'}
+              </Badge>
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={busy !== null}
+                onClick={handleConnectReelMcp}
+              >
+                <Link2 className="h-3.5 w-3.5" />
+                {busy === 'reel-connect' ? 'Холбож байна...' : 'Reel MCP холбох'}
+              </Button>
+            </div>
+          }
+        />
+        <CardBody className="space-y-4">
+          <div className="flex flex-wrap items-center gap-3">
+            <select
+              value={selectedReelComp}
+              onChange={(e) => setSelectedReelComp(e.target.value)}
+              className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm text-[var(--color-fg)] outline-none focus:border-[var(--color-brand)]"
+            >
+              {(reelData?.compositions?.length ? reelData.compositions : ['EplugReel']).map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={busy !== null || !reelData?.online}
+              onClick={handleGenerateReelSfx}
+            >
+              <Volume2 className="h-3.5 w-3.5" />
+              {busy === 'reel-sfx' ? 'SFX үүсгэж байна...' : 'SFX шинэчлэх'}
+            </Button>
+
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={busy !== null || !reelData?.online}
+              onClick={handleRenderReel}
+            >
+              <Film className="h-3.5 w-3.5" />
+              {busy === 'reel-render' ? 'Рендер хийж байна...' : 'MP4 Рендер хийх'}
+            </Button>
+
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={busy !== null}
+              onClick={() => mutateReel()}
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+            </Button>
+          </div>
+
+          {(() => {
+            const files = reelData?.renderedFiles || [];
+            const previewFile = activeReelFile || files[0]?.file;
+            if (!previewFile) {
+              return (
+                <div className="rounded-xl border border-dashed border-[var(--color-border)] p-6 text-center text-xs text-[var(--color-fg-muted)]">
+                  Рендер хийсэн видео алга. &quot;MP4 Рендер хийх&quot; товчийг дарна уу.
+                </div>
+              );
+            }
+            const mediaUrl = apiUrl(`antigravity/reel/media/${encodeURIComponent(previewFile)}`);
+            return (
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <div className="overflow-hidden rounded-xl border border-[var(--color-border)] bg-black flex items-center justify-center">
+                  <video
+                    key={mediaUrl}
+                    src={mediaUrl}
+                    controls
+                    className="max-h-[420px] w-auto"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <div className="text-xs font-semibold text-[var(--color-fg-muted)]">
+                    Бэлэн болсон файлууд
+                  </div>
+                  {files.map((item) => (
+                    <div
+                      key={item.file}
+                      className="flex items-center justify-between rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-2)] px-3 py-2"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setActiveReelFile(item.file)}
+                        className="text-left text-xs font-semibold text-[var(--color-fg)] hover:text-[var(--color-brand)]"
+                      >
+                        {item.file} ({item.sizeMB} MB)
+                      </button>
+                      <a
+                        href={apiUrl(`antigravity/reel/media/${encodeURIComponent(item.file)}`)}
+                        download={item.file}
+                        className="inline-flex items-center gap-1 rounded-lg border border-[var(--color-border)] px-2.5 py-1 text-xs font-medium text-[var(--color-fg)] hover:bg-[var(--color-surface)]"
+                      >
+                        <Download className="h-3.5 w-3.5" /> Татах
+                      </a>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
+        </CardBody>
+      </Card>
     </div>
   );
 }

@@ -31,6 +31,7 @@ interface WalletSummary {
 /** Response of GET /drivers/export/statements. */
 interface BulkStatements {
   station: { id: string; name: string; cpId: string } | null;
+  walletHidden?: boolean;
   drivers: {
     id: string;
     name: string;
@@ -46,7 +47,7 @@ interface BulkStatements {
     paidDirect: number;
     unknownPayment: number;
     stations: { stationName: string; cpId: string; sessions: number; energyKwh: number; cost: number }[];
-    wallet: WalletSummary;
+    wallet: WalletSummary | null;
   }[];
   sessions: {
     id: number;
@@ -122,28 +123,42 @@ export function DriversStatementsExport() {
       const periodLabel = range.from ? `${range.from} — ${range.to || range.from}` : 'Бүх хугацаа';
       const wb = XLSX.utils.book_new();
       const D = data.drivers;
+      const showWallet = !data.walletHidden;
 
-      // 1. One row per driver: charging totals + wallet reconciliation
+      // 1. One row per driver: charging totals (+ wallet reconciliation when allowed)
       const driverRows: ExcelCell[][] = [
         [
           '№', 'Жолооч', 'Утас', 'Машин', 'Карт', 'Цэнэглэлт', 'Станцын тоо', 'Станцууд', 'Эрчим хүч (кВтц)',
-          'Дүн (₮)', 'Хэтэвчээс (₮)', 'Шууд төлсөн (₮)', 'Эхний үлдэгдэл (₮)', 'Данс цэнэглэсэн (₮)',
-          'Урамшуулал (₮)', 'Буцаалт (₮)', 'Засвар (₮)', 'Зарцуулсан (₮)', 'Эцсийн үлдэгдэл (₮)',
-          'Одоогийн үлдэгдэл (₮)',
+          'Дүн (₮)', 'Хэтэвчээс (₮)', 'Шууд төлсөн (₮)',
+          ...(showWallet
+            ? [
+                'Эхний үлдэгдэл (₮)', 'Данс цэнэглэсэн (₮)', 'Урамшуулал (₮)', 'Буцаалт (₮)',
+                'Засвар (₮)', 'Зарцуулсан (₮)', 'Эцсийн үлдэгдэл (₮)', 'Одоогийн үлдэгдэл (₮)',
+              ]
+            : []),
         ],
         ...D.map((d, i) => [
           i + 1, d.name, stripPhonePrefix(d.phone), d.vehicle, d.cards.join(', '), d.sessions, d.stations.length,
           d.stations.map((s) => s.stationName).join(', '), d.energyKwh, d.cost, d.paidFromWallet, d.paidDirect,
-          d.wallet.openingBalance, d.wallet.topups, d.wallet.bonuses, d.wallet.refunds, d.wallet.adjustmentsNet,
-          d.wallet.charges, d.wallet.closingBalance, d.wallet.currentBalance,
+          ...(showWallet && d.wallet
+            ? [
+                d.wallet.openingBalance, d.wallet.topups, d.wallet.bonuses, d.wallet.refunds,
+                d.wallet.adjustmentsNet, d.wallet.charges, d.wallet.closingBalance, d.wallet.currentBalance,
+              ]
+            : []),
         ]),
         [],
         [
           'НИЙТ', `${D.length} жолооч`, '', '', '', sum(D, (d) => d.sessions), '', '', sum(D, (d) => d.energyKwh),
           sum(D, (d) => d.cost), sum(D, (d) => d.paidFromWallet), sum(D, (d) => d.paidDirect),
-          sum(D, (d) => d.wallet.openingBalance), sum(D, (d) => d.wallet.topups), sum(D, (d) => d.wallet.bonuses),
-          sum(D, (d) => d.wallet.refunds), sum(D, (d) => d.wallet.adjustmentsNet), sum(D, (d) => d.wallet.charges),
-          sum(D, (d) => d.wallet.closingBalance), sum(D, (d) => d.wallet.currentBalance),
+          ...(showWallet
+            ? [
+                sum(D, (d) => d.wallet?.openingBalance ?? 0), sum(D, (d) => d.wallet?.topups ?? 0),
+                sum(D, (d) => d.wallet?.bonuses ?? 0), sum(D, (d) => d.wallet?.refunds ?? 0),
+                sum(D, (d) => d.wallet?.adjustmentsNet ?? 0), sum(D, (d) => d.wallet?.charges ?? 0),
+                sum(D, (d) => d.wallet?.closingBalance ?? 0), sum(D, (d) => d.wallet?.currentBalance ?? 0),
+              ]
+            : []),
         ],
         [],
         ['Хугацаа', periodLabel],
@@ -182,18 +197,20 @@ export function DriversStatementsExport() {
         ],
       ]);
 
-      // 4. Every wallet movement
-      const L = data.ledger;
-      appendSheet(wb, 'Хэтэвчний хуулга', [
-        ['№', 'Огноо', 'Жолооч', 'Утас', 'Төрөл', 'Орлого (₮)', 'Зарлага (₮)', 'Үлдэгдэл (₮)', 'Сеанс #', 'Станц', 'Төлбөрийн хэрэгсэл', 'Тайлбар'],
-        ...L.map((e, i) => [
-          i + 1, formatDateTime(e.at), e.driverName, stripPhonePrefix(e.driverPhone), WALLET_ENTRY_LABEL[e.type] ?? e.type,
-          e.delta > 0 ? e.delta : '', e.delta < 0 ? -e.delta : '', e.balanceAfter, e.transactionId, e.stationName,
-          e.provider, e.description,
-        ]),
-        [],
-        ['НИЙТ', '', '', '', `${L.length} гүйлгээ`, sum(L, (e) => Math.max(e.delta, 0)), sum(L, (e) => Math.max(-e.delta, 0))],
-      ]);
+      // 4. Every wallet movement (omitted when wallet is hidden for client accounts)
+      if (showWallet) {
+        const L = data.ledger;
+        appendSheet(wb, 'Хэтэвчний хуулга', [
+          ['№', 'Огноо', 'Жолооч', 'Утас', 'Төрөл', 'Орлого (₮)', 'Зарлага (₮)', 'Үлдэгдэл (₮)', 'Сеанс #', 'Станц', 'Төлбөрийн хэрэгсэл', 'Тайлбар'],
+          ...L.map((e, i) => [
+            i + 1, formatDateTime(e.at), e.driverName, stripPhonePrefix(e.driverPhone), WALLET_ENTRY_LABEL[e.type] ?? e.type,
+            e.delta > 0 ? e.delta : '', e.delta < 0 ? -e.delta : '', e.balanceAfter, e.transactionId, e.stationName,
+            e.provider, e.description,
+          ]),
+          [],
+          ['НИЙТ', '', '', '', `${L.length} гүйлгээ`, sum(L, (e) => Math.max(e.delta, 0)), sum(L, (e) => Math.max(-e.delta, 0))],
+        ]);
+      }
 
       const tag = data.station ? data.station.cpId.replace(/[^\w-]+/g, '_') : 'all';
       XLSX.writeFile(wb, `eplug-drivers-${tag}-${range.from || 'all'}-${range.to || 'time'}.xlsx`);

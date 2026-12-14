@@ -1,7 +1,7 @@
 'use client';
 
 import * as React from 'react';
-import useSWR from 'swr';
+import useSWR, { mutate as globalMutate } from 'swr';
 import Link from 'next/link';
 import { Check, Clock, RotateCcw, Search, X } from 'lucide-react';
 import { toast } from 'sonner';
@@ -98,6 +98,10 @@ export function RefundRequestsView({ canEdit }: { canEdit: boolean }) {
       );
       setActionTarget(null);
       setAdminNote('');
+      await Promise.all([
+        mutate(),
+        globalMutate(apiUrl('refund-requests', { status: 'PENDING', limit: 1 })),
+      ]);
       void mutate();
     } catch (err) {
       toast.error(errorMessage(err));

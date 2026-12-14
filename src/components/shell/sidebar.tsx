@@ -3,8 +3,10 @@
 import Image from 'next/image';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import useSWR from 'swr';
 import { X } from 'lucide-react';
 import { cn } from '@/lib/cn';
+import { apiUrl, fetcher } from '@/lib/client';
 import { brand } from '@/lib/config';
 import { withBasePath } from '@/lib/base-path';
 import { visibleSections } from './nav-items';
@@ -23,6 +25,13 @@ export function Sidebar({
 }) {
   const pathname = usePathname();
   const sections = visibleSections(user.role, user.allowedMenus);
+  const canSeeRefunds = sections.some((s) => s.items.some((i) => i.href === '/refund-requests'));
+  const { data: refundBadgeData } = useSWR<{ total?: number; summary?: { pending?: number } }>(
+    canSeeRefunds ? apiUrl('refund-requests', { status: 'PENDING', limit: 1 }) : null,
+    fetcher,
+    { refreshInterval: 30_000 },
+  );
+  const pendingRefundCount = refundBadgeData?.summary?.pending ?? refundBadgeData?.total ?? 0;
 
   return (
     <>
@@ -92,6 +101,11 @@ export function Sidebar({
                       >
                         <Icon className="h-4 w-4 shrink-0" />
                         <span className="truncate">{item.label}</span>
+                        {item.href === '/refund-requests' && pendingRefundCount > 0 ? (
+                          <span className="ml-auto inline-flex min-w-5 items-center justify-center rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-bold tabular-nums text-amber-500">
+                            +{pendingRefundCount}
+                          </span>
+                        ) : null}
                       </Link>
                     </li>
                   );

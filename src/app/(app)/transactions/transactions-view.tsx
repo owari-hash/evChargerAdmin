@@ -372,6 +372,7 @@ export function TransactionsView({
                     <TH>Цэнэглэх станц</TH>
                     <TH>Хошуу</TH>
                     <TH>Карт</TH>
+                    <TH>Утас</TH>
                     <TH>Эхэлсэн</TH>
                     <TH>Үргэлжилсэн</TH>
                     <TH>Эрчим хүч</TH>
@@ -384,11 +385,11 @@ export function TransactionsView({
                 </THead>
                 <TBody>
                   {isLoading && !data ? (
-                    <TableLoading colSpan={isClient ? 13 : 14} />
+                    <TableLoading colSpan={isClient ? 14 : 15} />
                   ) : error ? (
-                    <TableEmpty colSpan={isClient ? 13 : 14}>Цэнэглэлтийг ачаалж чадсангүй.</TableEmpty>
+                    <TableEmpty colSpan={isClient ? 14 : 15}>Цэнэглэлтийг ачаалж чадсангүй.</TableEmpty>
                   ) : rows.length === 0 ? (
-                    <TableEmpty colSpan={isClient ? 13 : 14}>Энэ шүүлтүүрт тохирох цэнэглэлт алга.</TableEmpty>
+                    <TableEmpty colSpan={isClient ? 14 : 15}>Энэ шүүлтүүрт тохирох цэнэглэлт алга.</TableEmpty>
                   ) : (
                     rows.map((tx, idx) => {
                       const num = (page - 1) * limit + idx + 1;
@@ -473,11 +474,11 @@ export function TransactionsView({
                                 {tx.driver.name}
                               </p>
                             ) : null}
-                            {tx.driver?.phone ? (
-                              <p className="text-[11px] font-mono text-[var(--color-fg-muted)] truncate max-w-[140px]">
-                                {tx.driver.phone}
-                              </p>
-                            ) : null}
+                          </TD>
+
+                          {/* Утас */}
+                          <TD align="center" className="whitespace-nowrap text-xs font-mono text-[var(--color-fg-muted)]">
+                            {tx.driver?.phone ? tx.driver.phone.replace(/^\+?976/, '') : '—'}
                           </TD>
                           <TD align="center" className="whitespace-nowrap text-xs text-[var(--color-fg-muted)]">
                             {formatDateTime(tx.startTimestamp)}

@@ -87,7 +87,7 @@ export function TransactionsView({
   initialIdTag,
   initialFrom,
   initialTo,
-  initialTab = 'monitoring',
+  initialTab = 'history',
 }: {
   canOperate: boolean;
   canAdmin?: boolean;
@@ -99,9 +99,7 @@ export function TransactionsView({
   initialTo?: string;
   initialTab?: string;
 }) {
-  const [activeTab, setActiveTab] = React.useState<'monitoring' | 'history'>(
-    initialTab === 'history' ? 'history' : 'monitoring',
-  );
+  const [activeTab, setActiveTab] = React.useState<'monitoring' | 'history'>('history');
 
   // Station picked for the power statistics panel (remembered per browser)
   const [pickedStationId, setPickedStationId] = React.useState('');
@@ -261,16 +259,6 @@ export function TransactionsView({
       {/* Top Tab Bar Navigation */}
       <Tabs
         items={[
-          {
-            key: 'monitoring',
-            label: '⚡ Эрчим хүчний хяналт & Мониторинг',
-            badge: (
-              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-500">
-                <span className="size-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                Live
-              </span>
-            ),
-          },
           {
             key: 'history',
             label: '📋 Цэнэглэлтийн түүх',

@@ -485,6 +485,11 @@ export function TransactionsView({
                                 {tx.driver.name}
                               </p>
                             ) : null}
+                            {tx.driver?.phone ? (
+                              <p className="text-[11px] font-mono text-[var(--color-fg-muted)] truncate max-w-[140px]">
+                                {tx.driver.phone}
+                              </p>
+                            ) : null}
                           </TD>
                           <TD align="center" className="whitespace-nowrap text-xs text-[var(--color-fg-muted)]">
                             {formatDateTime(tx.startTimestamp)}

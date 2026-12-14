@@ -17,6 +17,7 @@ import {
   PhoneCall,
   Plug,
   Receipt,
+  RotateCcw,
   PlayCircle,
   Settings,
   Smartphone,
@@ -69,6 +70,7 @@ export const CLIENT_NAV_SECTIONS: NavSection[] = [
     title: 'Хандалт',
     items: [
       { href: '/drivers', label: 'Жолооч', icon: Users, prefix: true },
+      { href: '/refund-requests', label: 'Буцаалт', icon: RotateCcw },
       { href: '/partner-merchants', label: 'Мерчант', icon: KeyRound, minRole: 'OPERATOR', prefix: true },
       { href: '/ocpi', label: 'OCPI Роаминг', icon: Globe, minRole: 'OPERATOR' },
     ],
@@ -95,6 +97,7 @@ export const NAV_SECTIONS: NavSection[] = [
     title: 'Хандалт',
     items: [
       { href: '/drivers', label: 'Жолооч', icon: Users, prefix: true },
+      { href: '/refund-requests', label: 'Буцаалт', icon: RotateCcw },
       { href: '/partner-merchants', label: 'Мерчант', icon: KeyRound, minRole: 'OPERATOR', prefix: true },
       { href: '/ocpi', label: 'OCPI Роаминг', icon: Globe, minRole: 'OPERATOR' },
     ],
@@ -147,6 +150,7 @@ export const MANAGEABLE_MENUS: ManageableMenu[] = [
   { href: '/simulator', label: 'OCPP Симулятор', section: 'Үйл ажиллагаа' },
   // Хандалт
   { href: '/drivers', label: 'Жолооч', section: 'Хандалт' },
+  { href: '/refund-requests', label: 'Буцаалт', section: 'Хандалт' },
   { href: '/partner-merchants', label: 'Мерчант', section: 'Хандалт' },
 ];
 

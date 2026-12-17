@@ -7,14 +7,18 @@ import {
   Activity,
   BatteryCharging,
   CheckCircle2,
+  Copy,
   Globe,
+  KeyRound,
   Link2,
   Pencil,
   Play,
+  Plus,
   Receipt,
   RefreshCw,
   RotateCw,
   Square,
+  Trash2,
   Unlink,
   Zap,
 } from 'lucide-react';
@@ -35,7 +39,27 @@ import {
   TR,
 } from '@/components/ui/table';
 
-type TabKey = 'locations' | 'tariffs' | 'sessions' | 'cdrs' | 'commands';
+type TabKey = 'locations' | 'tariffs' | 'sessions' | 'cdrs' | 'commands' | 'cpo-partners';
+
+interface OcpiCpoPartnerItem {
+  id: string;
+  code: string;
+  name: string;
+  cpoCountryCode: string;
+  cpoPartyId: string;
+  emspCountryCode: string;
+  emspPartyId: string;
+  versionsUrl: string;
+  status: 'DISCONNECTED' | 'PENDING' | 'CONNECTED';
+  allowedChargePointIds: string[];
+  lastHandshakeAt?: string;
+  stats: {
+    sessions: number;
+    active: number;
+    energyKwh: number;
+    revenue: number;
+  };
+}
 
 interface OcpiStatusResponse {
   enabled: boolean;
@@ -162,6 +186,21 @@ export function OcpiView({ canAdmin = false }: { canAdmin?: boolean }) {
   const [editMappedCpId, setEditMappedCpId] = React.useState('');
   const [editEvseLabels, setEditEvseLabels] = React.useState<Record<string, string>>({});
 
+  // Outgoing CPO partner management state
+  const [cpoModalOpen, setCpoModalOpen] = React.useState(false);
+  const [editingPartner, setEditingPartner] = React.useState<OcpiCpoPartnerItem | null>(null);
+  const [cpoName, setCpoName] = React.useState('');
+  const [cpoCode, setCpoCode] = React.useState('');
+  const [cpoEmspCountry, setCpoEmspCountry] = React.useState('MN');
+  const [cpoEmspParty, setCpoEmspParty] = React.useState('');
+  const [cpoAllowedIds, setCpoAllowedIds] = React.useState<string[]>([]);
+  const [issuedTokenInfo, setIssuedTokenInfo] = React.useState<{
+    name: string;
+    tokenA: string;
+    versionsUrl: string;
+    partyId: string;
+  } | null>(null);
+
   const { data: statusData, mutate: mutateStatus } = useSWR<OcpiStatusResponse>(
     apiUrl('ocpi/status'),
     fetcher,
@@ -190,6 +229,15 @@ export function OcpiView({ canAdmin = false }: { canAdmin?: boolean }) {
     fetcher,
     { refreshInterval: 5_000 },
   );
+  const { data: cpoPartnersData, mutate: mutateCpoPartners } = useSWR<{
+    publicVersionsUrl: string;
+    cpoCountryCode: string;
+    cpoPartyId: string;
+    partners: OcpiCpoPartnerItem[];
+  }>(tab === 'cpo-partners' ? apiUrl('ocpi/cpo/partners') : null, fetcher);
+  const { data: nativeStationsData } = useSWR<{
+    data: Array<{ id: string; cpId: string; name?: string }>;
+  }>(cpoModalOpen ? apiUrl('charge-points', { limit: 100 }) : null, fetcher);
 
   const conn = statusData?.connection;
   const connected = conn?.status === 'CONNECTED';
@@ -385,6 +433,7 @@ export function OcpiView({ canAdmin = false }: { canAdmin?: boolean }) {
                 ['sessions', 'Сессүүд'],
                 ['cdrs', 'CDR тооцоо'],
                 ['commands', 'Командын лог'],
+                ['cpo-partners', 'Түншүүдэд олгох (CPO)'],
               ] as Array<[TabKey, string]>
             ).map(([k, label]) => (
               <Button
@@ -398,6 +447,24 @@ export function OcpiView({ canAdmin = false }: { canAdmin?: boolean }) {
             ))}
           </div>
           <div className="flex items-center gap-2">
+            {tab === 'cpo-partners' && canAdmin && (
+              <Button
+                size="sm"
+                variant="primary"
+                onClick={() => {
+                  setEditingPartner(null);
+                  setCpoName('');
+                  setCpoCode('');
+                  setCpoEmspCountry('MN');
+                  setCpoEmspParty('');
+                  setCpoAllowedIds([]);
+                  setCpoModalOpen(true);
+                }}
+              >
+                <Plus className="h-3.5 w-3.5" />
+                CPO түнш нэмэх
+              </Button>
+            )}
             {tab === 'sessions' && (
               <Button
                 size="sm"
@@ -409,7 +476,7 @@ export function OcpiView({ canAdmin = false }: { canAdmin?: boolean }) {
                 STOP_SESSION
               </Button>
             )}
-            {tab !== 'commands' && (
+            {tab !== 'commands' && tab !== 'cpo-partners' && (
               <Button
                 size="sm"
                 variant="secondary"
@@ -694,6 +761,157 @@ export function OcpiView({ canAdmin = false }: { canAdmin?: boolean }) {
               </TBody>
             </Table>
           )}
+
+          {tab === 'cpo-partners' && (
+            <div className="space-y-3 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-2)] px-4 py-3 text-xs">
+                <div className="space-y-0.5">
+                  <div className="font-semibold text-[var(--color-fg)]">
+                    Eplug OCPI 2.2.1 CPO (Станцуудаа бусад платформд нээх)
+                  </div>
+                  <div className="text-[var(--color-fg-muted)]">
+                    Versions URL:{' '}
+                    <span className="font-mono text-[var(--color-fg)]">
+                      {cpoPartnersData?.publicVersionsUrl ?? statusData?.publicVersionsUrl ?? '—'}
+                    </span>{' '}
+                    · CPO Party:{' '}
+                    <span className="font-mono text-[var(--color-fg)]">
+                      {cpoPartnersData?.cpoCountryCode ?? 'MN'} / {cpoPartnersData?.cpoPartyId ?? 'EPL'}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <Table>
+                <THead>
+                  <TR>
+                    <TH>Түнш / Код</TH>
+                    <TH>eMSP Party</TH>
+                    <TH>Төлөв</TH>
+                    <TH>Станцууд</TH>
+                    <TH>Сесс / кВт·ц / Дүн</TH>
+                    <TH>Сүүлийн холболт</TH>
+                    <TH>Үйлдэл</TH>
+                  </TR>
+                </THead>
+                <TBody>
+                  {!cpoPartnersData ? (
+                    <TableLoading colSpan={7} />
+                  ) : cpoPartnersData.partners.length === 0 ? (
+                    <TableEmpty colSpan={7}>
+                      Одоогоор CPO түнш бүртгэгдээгүй байна. «CPO түнш нэмэх» товчоор Token A үүсгэнэ үү.
+                    </TableEmpty>
+                  ) : (
+                    cpoPartnersData.partners.map((p) => (
+                      <TR key={p.id}>
+                        <TD>
+                          <div className="font-medium">{p.name}</div>
+                          <div className="font-mono text-[11px] text-[var(--color-fg-muted)]">{p.code}</div>
+                        </TD>
+                        <TD className="font-mono text-xs">
+                          {p.emspCountryCode} / {p.emspPartyId}
+                        </TD>
+                        <TD>
+                          <Badge
+                            tone={
+                              p.status === 'CONNECTED'
+                                ? 'ok'
+                                : p.status === 'PENDING'
+                                  ? 'info'
+                                  : 'danger'
+                            }
+                          >
+                            {p.status === 'CONNECTED'
+                              ? 'Холбогдсон'
+                              : p.status === 'PENDING'
+                                ? 'Token A хүлээгдэж байна'
+                                : 'Салгагдсан'}
+                          </Badge>
+                        </TD>
+                        <TD className="text-xs">
+                          {p.allowedChargePointIds.length === 0
+                            ? 'Бүх станц'
+                            : `${p.allowedChargePointIds.length} станц`}
+                        </TD>
+                        <TD className="font-mono text-xs">
+                          <div>{p.stats.sessions} сесс ({p.stats.active} идэвхтэй)</div>
+                          <div className="text-[var(--color-fg-muted)]">
+                            {p.stats.energyKwh} кВт·ц · {p.stats.revenue.toLocaleString()} ₮
+                          </div>
+                        </TD>
+                        <TD className="text-xs">
+                          {p.lastHandshakeAt ? formatDateTime(p.lastHandshakeAt) : '—'}
+                        </TD>
+                        <TD>
+                          {canAdmin && (
+                            <div className="flex items-center gap-1.5">
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => {
+                                  setEditingPartner(p);
+                                  setCpoName(p.name);
+                                  setCpoCode(p.code);
+                                  setCpoEmspCountry(p.emspCountryCode);
+                                  setCpoEmspParty(p.emspPartyId);
+                                  setCpoAllowedIds(p.allowedChargePointIds);
+                                  setCpoModalOpen(true);
+                                }}
+                              >
+                                <Pencil className="h-3.5 w-3.5" />
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                title="Шинэ Token A үүсгэх"
+                                disabled={busy !== null}
+                                onClick={() =>
+                                  void runAction(`regen-${p.id}`, async () => {
+                                    const res = await api.patch<{ tokenA?: string }>(
+                                      `ocpi/cpo/partners/${p.id}`,
+                                      { regenerateTokenA: true },
+                                    );
+                                    if (res.tokenA) {
+                                      setIssuedTokenInfo({
+                                        name: p.name,
+                                        tokenA: res.tokenA,
+                                        versionsUrl:
+                                          cpoPartnersData.publicVersionsUrl ??
+                                          statusData?.publicVersionsUrl ??
+                                          '',
+                                        partyId: `${p.emspCountryCode}/${p.emspPartyId}`,
+                                      });
+                                    }
+                                    await mutateCpoPartners();
+                                  })
+                                }
+                              >
+                                <KeyRound className="h-3.5 w-3.5" />
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                disabled={busy !== null}
+                                onClick={() =>
+                                  void runAction(`del-${p.id}`, async () => {
+                                    await api.del(`ocpi/cpo/partners/${p.id}`);
+                                    toast.success('Түнш устгагдлаа');
+                                    await mutateCpoPartners();
+                                  })
+                                }
+                              >
+                                <Trash2 className="h-3.5 w-3.5 text-[var(--color-danger)]" />
+                              </Button>
+                            </div>
+                          )}
+                        </TD>
+                      </TR>
+                    ))
+                  )}
+                </TBody>
+              </Table>
+            </div>
+          )}
         </TableWrap>
       </Card>
 
@@ -854,6 +1072,179 @@ export function OcpiView({ canAdmin = false }: { canAdmin?: boolean }) {
             </Button>
           </div>
         </form>
+      </Modal>
+
+      <Modal
+        open={cpoModalOpen}
+        onClose={() => setCpoModalOpen(false)}
+        title={editingPartner ? 'OCPI CPO түнш засах' : 'Шинэ OCPI CPO түнш бүртгэх'}
+      >
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void runAction('save-cpo-partner', async () => {
+              if (editingPartner) {
+                await api.patch(`ocpi/cpo/partners/${editingPartner.id}`, {
+                  name: cpoName.trim(),
+                  allowedChargePointIds: cpoAllowedIds,
+                });
+                toast.success('Түншийн мэдээлэл шинэчлэгдлээ');
+              } else {
+                const res = await api.post<{ tokenA: string; publicVersionsUrl: string }>(
+                  'ocpi/cpo/partners',
+                  {
+                    name: cpoName.trim(),
+                    code: cpoCode.trim().toLowerCase(),
+                    emspCountryCode: cpoEmspCountry.trim().toUpperCase() || 'MN',
+                    emspPartyId: cpoEmspParty.trim().toUpperCase(),
+                    allowedChargePointIds: cpoAllowedIds,
+                  },
+                );
+                setIssuedTokenInfo({
+                  name: cpoName.trim(),
+                  tokenA: res.tokenA,
+                  versionsUrl: res.publicVersionsUrl,
+                  partyId: `${cpoEmspCountry.trim().toUpperCase() || 'MN'}/${cpoEmspParty.trim().toUpperCase()}`,
+                });
+                toast.success('CPO түнш үүслээ. Token A-г түнш рүү илгээнэ үү.');
+              }
+              setCpoModalOpen(false);
+              await mutateCpoPartners();
+            });
+          }}
+          className="space-y-4"
+        >
+          <div className="space-y-1.5">
+            <label className="text-xs font-medium">Түншийн нэр</label>
+            <Input
+              required
+              value={cpoName}
+              onChange={(e) => setCpoName(e.target.value)}
+              placeholder="Жишээ нь: charger.mn"
+            />
+          </div>
+          {!editingPartner && (
+            <>
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium">Дотоод код (a-z, 0-9, _)</label>
+                <Input
+                  required
+                  value={cpoCode}
+                  onChange={(e) => setCpoCode(e.target.value)}
+                  placeholder="Жишээ нь: charger_mn_emsp"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium">eMSP Country Code</label>
+                  <Input
+                    required
+                    maxLength={2}
+                    value={cpoEmspCountry}
+                    onChange={(e) => setCpoEmspCountry(e.target.value.toUpperCase())}
+                    placeholder="MN"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium">eMSP Party ID (3 үсэг)</label>
+                  <Input
+                    required
+                    maxLength={3}
+                    value={cpoEmspParty}
+                    onChange={(e) => setCpoEmspParty(e.target.value.toUpperCase())}
+                    placeholder="CHR"
+                  />
+                </div>
+              </div>
+            </>
+          )}
+          <div className="space-y-1.5">
+            <label className="text-xs font-medium">
+              Зөвшөөрөх станцууд (хоосон орхивол бүх станцыг олгоно)
+            </label>
+            <div className="max-h-48 overflow-y-auto rounded-lg border border-[var(--color-border)] p-2 space-y-1">
+              {(nativeStationsData?.data ?? []).map((cp) => {
+                const checked = cpoAllowedIds.includes(cp.id);
+                return (
+                  <label
+                    key={cp.id}
+                    className="flex cursor-pointer items-center gap-2 rounded px-2 py-1 text-xs hover:bg-[var(--color-surface-2)]"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() =>
+                        setCpoAllowedIds((prev) =>
+                          checked ? prev.filter((x) => x !== cp.id) : [...prev, cp.id],
+                        )
+                      }
+                    />
+                    <span className="font-medium">{cp.name || cp.cpId}</span>
+                    <span className="font-mono text-[10px] text-[var(--color-fg-muted)]">{cp.cpId}</span>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="ghost" onClick={() => setCpoModalOpen(false)}>
+              Болих
+            </Button>
+            <Button type="submit" variant="primary" disabled={busy === 'save-cpo-partner'}>
+              {editingPartner ? 'Хадгалах' : 'Үүсгэх ба Token A авах'}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal
+        open={!!issuedTokenInfo}
+        onClose={() => setIssuedTokenInfo(null)}
+        title={`OCPI Token A — ${issuedTokenInfo?.name ?? ''}`}
+        confirmClose={false}
+      >
+        <div className="space-y-3 text-xs">
+          <p className="text-[var(--color-fg-muted)]">
+            Энэ нэг удаагийн Token A-г зөвхөн одоо харуулна. Түнш талдаа доорх мэдээллийг дамжуулна уу:
+          </p>
+          <div className="space-y-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-2)] p-3 font-mono">
+            <div>
+              <span className="text-[var(--color-fg-muted)]">Versions URL: </span>
+              <span>{issuedTokenInfo?.versionsUrl}</span>
+            </div>
+            <div>
+              <span className="text-[var(--color-fg-muted)]">CPO Party: </span>
+              <span>MN / EPL</span>
+            </div>
+            <div>
+              <span className="text-[var(--color-fg-muted)]">eMSP Party: </span>
+              <span>{issuedTokenInfo?.partyId}</span>
+            </div>
+            <div className="flex items-center justify-between gap-2 pt-1">
+              <span className="break-all font-bold text-[var(--color-brand)]">
+                Token A: {issuedTokenInfo?.tokenA}
+              </span>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => {
+                  if (issuedTokenInfo?.tokenA) {
+                    void navigator.clipboard.writeText(issuedTokenInfo.tokenA);
+                    toast.success('Token A хуулагдлаа');
+                  }
+                }}
+              >
+                <Copy className="h-3.5 w-3.5" />
+                Хуулах
+              </Button>
+            </div>
+          </div>
+          <div className="flex justify-end">
+            <Button variant="primary" onClick={() => setIssuedTokenInfo(null)}>
+              Ойлголоо
+            </Button>
+          </div>
+        </div>
       </Modal>
     </div>
   );

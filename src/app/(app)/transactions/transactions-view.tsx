@@ -1,6 +1,7 @@
 'use client';
 
 import * as React from 'react';
+import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import useSWR, { useSWRConfig } from 'swr';
 import { AlertTriangle, Check, ChevronDown, Eye, Trash2, X, Zap } from 'lucide-react';
@@ -26,6 +27,7 @@ import {
 } from '@/lib/types';
 import { Button, Card, Input, Select } from '@/components/ui/primitives';
 import { DateRangePicker, toIsoDate } from '@/components/ui/date-picker';
+import { useAnchoredPopover } from '@/components/ui/popover';
 import { TransactionStatusBadge } from '@/components/ui/status';
 import { FilterBar, Pagination } from '@/components/ui/pagination';
 import { TRANSACTION_STATUS, mn } from '@/lib/mn';
@@ -90,22 +92,25 @@ function StationMultiSelect({
 }) {
   const [open, setOpen] = React.useState(false);
   const [query, setQuery] = React.useState('');
-  const rootRef = React.useRef<HTMLDivElement>(null);
+  const triggerRef = React.useRef<HTMLButtonElement>(null);
+  const panelRef = React.useRef<HTMLDivElement>(null);
+
+  const { position, container, place } = useAnchoredPopover({
+    open,
+    onDismiss: () => setOpen(false),
+    triggerRef,
+    panelRef,
+    width: 288,
+    height: 320,
+  });
 
   React.useEffect(() => {
     if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      if (!rootRef.current?.contains(e.target as Node)) setOpen(false);
-    };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setOpen(false);
     };
-    document.addEventListener('mousedown', onDown);
     document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('mousedown', onDown);
-      document.removeEventListener('keydown', onKey);
-    };
+    return () => document.removeEventListener('keydown', onKey);
   }, [open]);
 
   const filtered = React.useMemo(() => {
@@ -132,10 +137,18 @@ function StationMultiSelect({
   };
 
   return (
-    <div ref={rootRef} className="relative w-full sm:w-auto sm:min-w-[220px]">
+    <div className="relative w-full sm:w-auto sm:min-w-[220px]">
       <button
+        ref={triggerRef}
         type="button"
-        onClick={() => setOpen((o) => !o)}
+        onClick={() => {
+          if (open) {
+            setOpen(false);
+          } else {
+            place();
+            setOpen(true);
+          }
+        }}
         aria-haspopup="listbox"
         aria-expanded={open}
         className="flex h-9 w-full items-center justify-between gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-3 text-xs sm:text-sm text-[var(--color-fg)] hover:border-[var(--color-fg-subtle)] transition-colors"
@@ -173,77 +186,90 @@ function StationMultiSelect({
         </span>
       </button>
 
-      {open ? (
-        <div className="absolute left-0 z-50 mt-1.5 w-72 max-w-[calc(100vw-2rem)] rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-2 shadow-2xl">
-          <Input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Станц хайх..."
-            className="h-8 text-xs"
-            autoFocus
-          />
-          <div className="mt-1.5 max-h-60 overflow-y-auto space-y-0.5">
-            {filtered.length === 0 ? (
-              <p className="px-2 py-3 text-center text-xs text-[var(--color-fg-muted)]">
-                Станц олдсонгүй
-              </p>
-            ) : (
-              filtered.map((s) => {
-                const checked = selected.includes(s.id);
-                const label = s.name?.trim() || s.cpId;
-                return (
-                  <button
-                    key={s.id}
-                    type="button"
-                    role="option"
-                    aria-selected={checked}
-                    onClick={() => toggle(s.id)}
-                    className={cn(
-                      'flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors',
-                      checked
-                        ? 'bg-[var(--color-brand-soft)] text-[var(--color-brand)] font-medium'
-                        : 'text-[var(--color-fg)] hover:bg-[var(--color-surface-2)]',
-                    )}
-                  >
-                    <span
-                      className={cn(
-                        'flex h-4 w-4 shrink-0 items-center justify-center rounded border',
-                        checked
-                          ? 'border-[var(--color-brand)] bg-[var(--color-brand)] text-white'
-                          : 'border-[var(--color-border)] bg-[var(--color-surface)]',
-                      )}
-                    >
-                      {checked ? <Check className="h-3 w-3" /> : null}
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate">{label}</span>
-                      {s.name?.trim() ? (
-                        <span className="block truncate font-mono text-[10px] text-[var(--color-fg-subtle)]">
-                          {s.cpId}
+      {open && position && container
+        ? createPortal(
+            <div
+              ref={panelRef}
+              style={{
+                position: 'fixed',
+                left: position.left,
+                top: position.top,
+                bottom: position.bottom,
+                maxHeight: position.maxHeight,
+              }}
+              className="z-[100] flex w-72 max-w-[calc(100vw-1rem)] flex-col rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-2 shadow-2xl"
+            >
+              <Input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Станц хайх..."
+                className="h-8 shrink-0 text-xs"
+                autoFocus
+              />
+              <div className="mt-1.5 min-h-0 flex-1 overflow-y-auto space-y-0.5">
+                {filtered.length === 0 ? (
+                  <p className="px-2 py-3 text-center text-xs text-[var(--color-fg-muted)]">
+                    Станц олдсонгүй
+                  </p>
+                ) : (
+                  filtered.map((s) => {
+                    const checked = selected.includes(s.id);
+                    const label = s.name?.trim() || s.cpId;
+                    return (
+                      <button
+                        key={s.id}
+                        type="button"
+                        role="option"
+                        aria-selected={checked}
+                        onClick={() => toggle(s.id)}
+                        className={cn(
+                          'flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors',
+                          checked
+                            ? 'bg-[var(--color-brand-soft)] text-[var(--color-brand)] font-medium'
+                            : 'text-[var(--color-fg)] hover:bg-[var(--color-surface-2)]',
+                        )}
+                      >
+                        <span
+                          className={cn(
+                            'flex h-4 w-4 shrink-0 items-center justify-center rounded border',
+                            checked
+                              ? 'border-[var(--color-brand)] bg-[var(--color-brand)] text-white'
+                              : 'border-[var(--color-border)] bg-[var(--color-surface)]',
+                          )}
+                        >
+                          {checked ? <Check className="h-3 w-3" /> : null}
                         </span>
-                      ) : null}
-                    </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate">{label}</span>
+                          {s.name?.trim() ? (
+                            <span className="block truncate font-mono text-[10px] text-[var(--color-fg-subtle)]">
+                              {s.cpId}
+                            </span>
+                          ) : null}
+                        </span>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+              {selected.length > 0 ? (
+                <div className="mt-1.5 flex shrink-0 items-center justify-between border-t border-[var(--color-border)] pt-1.5 px-1">
+                  <span className="text-[11px] text-[var(--color-fg-muted)]">
+                    {selected.length} станц сонгосон
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onChange([])}
+                    className="text-[11px] font-medium text-[var(--color-brand)] hover:underline"
+                  >
+                    Бүгдийг цэвэрлэх
                   </button>
-                );
-              })
-            )}
-          </div>
-          {selected.length > 0 ? (
-            <div className="mt-1.5 flex items-center justify-between border-t border-[var(--color-border)] pt-1.5 px-1">
-              <span className="text-[11px] text-[var(--color-fg-muted)]">
-                {selected.length} станц сонгосон
-              </span>
-              <button
-                type="button"
-                onClick={() => onChange([])}
-                className="text-[11px] font-medium text-[var(--color-brand)] hover:underline"
-              >
-                Бүгдийг цэвэрлэх
-              </button>
-            </div>
-          ) : null}
-        </div>
-      ) : null}
+                </div>
+              ) : null}
+            </div>,
+            container,
+          )
+        : null}
     </div>
   );
 }

@@ -3,7 +3,7 @@
 import * as React from 'react';
 import Link from 'next/link';
 import useSWR, { useSWRConfig } from 'swr';
-import { AlertTriangle, Eye, Trash2, Zap } from 'lucide-react';
+import { AlertTriangle, Check, ChevronDown, Eye, Trash2, X, Zap } from 'lucide-react';
 import { REFRESH } from '@/lib/live-query';
 import { apiUrl, fetcher } from '@/lib/client';
 import {
@@ -18,6 +18,7 @@ import {
 } from '@/lib/format';
 import {
   TRANSACTION_STATUSES,
+  type ChargePoint,
   type Paginated,
   type Transaction,
   type StationPowerItem,
@@ -78,6 +79,175 @@ OCPP: ${fault.errorCode}` : ''}`}
   );
 }
 
+function StationMultiSelect({
+  stations,
+  selected,
+  onChange,
+}: {
+  stations: Array<{ id: string; cpId: string; name?: string | null }>;
+  selected: string[];
+  onChange: (ids: string[]) => void;
+}) {
+  const [open, setOpen] = React.useState(false);
+  const [query, setQuery] = React.useState('');
+  const rootRef = React.useRef<HTMLDivElement>(null);
+
+  React.useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (!rootRef.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+
+  const filtered = React.useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return stations;
+    return stations.filter(
+      (s) =>
+        (s.name ?? '').toLowerCase().includes(q) ||
+        s.cpId.toLowerCase().includes(q),
+    );
+  }, [stations, query]);
+
+  const selectedLabels = React.useMemo(() => {
+    const byId = new Map(stations.map((s) => [s.id, s.name?.trim() || s.cpId]));
+    return selected.map((id) => byId.get(id) ?? id);
+  }, [stations, selected]);
+
+  const toggle = (id: string) => {
+    if (selected.includes(id)) {
+      onChange(selected.filter((x) => x !== id));
+    } else {
+      onChange([...selected, id]);
+    }
+  };
+
+  return (
+    <div ref={rootRef} className="relative w-full sm:w-auto sm:min-w-[220px]">
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        className="flex h-9 w-full items-center justify-between gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-3 text-xs sm:text-sm text-[var(--color-fg)] hover:border-[var(--color-fg-subtle)] transition-colors"
+      >
+        <span className="truncate text-left">
+          {selected.length === 0 ? (
+            <span className="text-[var(--color-fg-muted)]">Бүх станц</span>
+          ) : selected.length === 1 ? (
+            selectedLabels[0]
+          ) : (
+            <span>
+              {selectedLabels[0]}{' '}
+              <span className="ml-1 inline-flex items-center rounded-full bg-[var(--color-brand-soft)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--color-brand)]">
+                +{selected.length - 1}
+              </span>
+            </span>
+          )}
+        </span>
+        <span className="flex items-center gap-1 shrink-0">
+          {selected.length > 0 ? (
+            <span
+              role="button"
+              tabIndex={-1}
+              onClick={(e) => {
+                e.stopPropagation();
+                onChange([]);
+              }}
+              aria-label="Станцын шүүлтүүр цэвэрлэх"
+              className="rounded p-0.5 text-[var(--color-fg-muted)] hover:bg-[var(--color-surface-2)] hover:text-[var(--color-fg)]"
+            >
+              <X className="h-3.5 w-3.5" />
+            </span>
+          ) : null}
+          <ChevronDown className={cn('h-4 w-4 text-[var(--color-fg-muted)] transition-transform', open && 'rotate-180')} />
+        </span>
+      </button>
+
+      {open ? (
+        <div className="absolute left-0 z-50 mt-1.5 w-72 max-w-[calc(100vw-2rem)] rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-2 shadow-2xl">
+          <Input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Станц хайх..."
+            className="h-8 text-xs"
+            autoFocus
+          />
+          <div className="mt-1.5 max-h-60 overflow-y-auto space-y-0.5">
+            {filtered.length === 0 ? (
+              <p className="px-2 py-3 text-center text-xs text-[var(--color-fg-muted)]">
+                Станц олдсонгүй
+              </p>
+            ) : (
+              filtered.map((s) => {
+                const checked = selected.includes(s.id);
+                const label = s.name?.trim() || s.cpId;
+                return (
+                  <button
+                    key={s.id}
+                    type="button"
+                    role="option"
+                    aria-selected={checked}
+                    onClick={() => toggle(s.id)}
+                    className={cn(
+                      'flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors',
+                      checked
+                        ? 'bg-[var(--color-brand-soft)] text-[var(--color-brand)] font-medium'
+                        : 'text-[var(--color-fg)] hover:bg-[var(--color-surface-2)]',
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        'flex h-4 w-4 shrink-0 items-center justify-center rounded border',
+                        checked
+                          ? 'border-[var(--color-brand)] bg-[var(--color-brand)] text-white'
+                          : 'border-[var(--color-border)] bg-[var(--color-surface)]',
+                      )}
+                    >
+                      {checked ? <Check className="h-3 w-3" /> : null}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate">{label}</span>
+                      {s.name?.trim() ? (
+                        <span className="block truncate font-mono text-[10px] text-[var(--color-fg-subtle)]">
+                          {s.cpId}
+                        </span>
+                      ) : null}
+                    </span>
+                  </button>
+                );
+              })
+            )}
+          </div>
+          {selected.length > 0 ? (
+            <div className="mt-1.5 flex items-center justify-between border-t border-[var(--color-border)] pt-1.5 px-1">
+              <span className="text-[11px] text-[var(--color-fg-muted)]">
+                {selected.length} станц сонгосон
+              </span>
+              <button
+                type="button"
+                onClick={() => onChange([])}
+                className="text-[11px] font-medium text-[var(--color-brand)] hover:underline"
+              >
+                Бүгдийг цэвэрлэх
+              </button>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 export function TransactionsView({
   canOperate,
   canAdmin = false,
@@ -129,7 +299,9 @@ export function TransactionsView({
 
   // Transactions table filters and state
   const [status, setStatus] = React.useState(initialStatus);
-  const [chargePointId, setChargePointId] = React.useState(initialChargePointId);
+  const [selectedStations, setSelectedStations] = React.useState<string[]>(() =>
+    initialChargePointId ? initialChargePointId.split(',').map((s) => s.trim()).filter(Boolean) : [],
+  );
   const [idTag, setIdTag] = React.useState(initialIdTag);
 
   const [deleting, setDeleting] = React.useState<Transaction | null>(null);
@@ -142,20 +314,35 @@ export function TransactionsView({
   const [page, setPage] = React.useState(1);
   const [limit, setLimit] = React.useState(50);
 
-  const [debounced, setDebounced] = React.useState({ chargePointId, idTag });
+  const [debouncedIdTag, setDebouncedIdTag] = React.useState(idTag);
   React.useEffect(() => {
     const t = setTimeout(() => {
-      setDebounced({ chargePointId, idTag });
+      setDebouncedIdTag(idTag);
       setPage(1);
     }, 300);
     return () => clearTimeout(t);
-  }, [chargePointId, idTag]);
+  }, [idTag]);
+
+  const { data: stationListData } = useSWR<Paginated<ChargePoint>>(
+    apiUrl('charge-points', { limit: 100 }),
+    fetcher,
+  );
+  const stationOptions = React.useMemo(
+    () =>
+      (stationListData?.data ?? []).map((cp) => ({
+        id: cp.id,
+        cpId: cp.cpId,
+        name: cp.name,
+      })),
+    [stationListData],
+  );
 
   // SWR for transactions history
+  const chargePointIdParam = selectedStations.length > 0 ? selectedStations.join(',') : undefined;
   const key = apiUrl('transactions', {
     status: status || undefined,
-    chargePointId: debounced.chargePointId || undefined,
-    idTag: debounced.idTag || undefined,
+    chargePointId: chargePointIdParam,
+    idTag: debouncedIdTag || undefined,
     from: toStartOfDayIso(from) || undefined,
     to: toEndOfDayIso(to) || undefined,
     page,
@@ -322,11 +509,13 @@ export function TransactionsView({
                   </option>
                 ))}
               </Select>
-              <Input
-                className="w-full sm:w-auto min-w-0 sm:min-w-[160px]"
-                placeholder="Станцын дугаар"
-                value={chargePointId}
-                onChange={(e) => setChargePointId(e.target.value)}
+              <StationMultiSelect
+                stations={stationOptions}
+                selected={selectedStations}
+                onChange={(ids) => {
+                  setSelectedStations(ids);
+                  setPage(1);
+                }}
               />
               <Input
                 className="w-full sm:w-auto min-w-0 sm:min-w-[140px]"
@@ -344,13 +533,13 @@ export function TransactionsView({
                 }}
                 aria-label="Огнооны муж"
               />
-              {status || chargePointId || idTag || from || to ? (
+              {status || selectedStations.length > 0 || idTag || from || to ? (
                 <Button
                   variant="ghost"
                   size="sm"
                   onClick={() => {
                     setStatus('');
-                    setChargePointId('');
+                    setSelectedStations([]);
                     setIdTag('');
                     setFrom('');
                     setTo('');

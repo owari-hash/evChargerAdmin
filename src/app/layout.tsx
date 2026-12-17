@@ -62,8 +62,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         {children}
         <Toaster
           position="bottom-right"
+          style={{ zIndex: 200 }}
           toastOptions={{
             style: {
+              zIndex: 200,
               background: 'var(--color-surface)',
               color: 'var(--color-fg)',
               border: '1px solid var(--color-border)',

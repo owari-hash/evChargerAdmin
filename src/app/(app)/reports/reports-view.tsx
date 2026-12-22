@@ -61,7 +61,6 @@ import {
 } from '@/components/ui/table';
 import * as XLSX from 'xlsx';
 import { toast } from 'sonner';
-import { PageToolbar } from '@/components/ui/page-toolbar';
 import { StatCard, StatGrid } from '@/components/stat-card';
 import { cn } from '@/lib/cn';
 import {
@@ -74,6 +73,7 @@ import {
 } from '@/lib/revenue-report-excel';
 import {
   ProfitAllocationTab,
+  collectSplitColumns,
   computeStationProfit,
   loadProfitConfigs,
   type StationProfitConfig,
@@ -99,34 +99,6 @@ function currentMonthRange(): DateRange {
   return {
     from: toIsoDate(new Date(today.getFullYear(), today.getMonth(), 1)),
     to: toIsoDate(today),
-  };
-}
-
-function todayRange(): DateRange {
-  const today = new Date();
-  return {
-    from: toIsoDate(today),
-    to: toIsoDate(today),
-  };
-}
-
-function last7DaysRange(): DateRange {
-  const today = new Date();
-  const prior = new Date();
-  prior.setDate(today.getDate() - 6);
-  return {
-    from: toIsoDate(prior),
-    to: toIsoDate(today),
-  };
-}
-
-function lastMonthRange(): DateRange {
-  const today = new Date();
-  const firstOfLastMonth = new Date(today.getFullYear(), today.getMonth() - 1, 1);
-  const lastOfLastMonth = new Date(today.getFullYear(), today.getMonth(), 0);
-  return {
-    from: toIsoDate(firstOfLastMonth),
-    to: toIsoDate(lastOfLastMonth),
   };
 }
 
@@ -489,18 +461,16 @@ export function ReportsView({ user }: { user: SessionUser | null }) {
   }
 
   function getProfitExportData() {
+    const splitCols = collectSplitColumns(stations, profitConfigs);
     const headers = [
       '№',
-      'Станцын ID',
-      'Нэр',
-      'Цэнэглэлт',
+      'Станц',
       'Эрчим хүч (кВт·ц)',
       'Орлого (₮)',
+      'Суурь хураамж (₮)',
       'Нийт зардал (₮)',
       'Ашиг (₮)',
-      'Эзэмшигч (₮)',
-      'Support (₮)',
-      'SW (₮)',
+      ...splitCols.map((c) => `${c.name} (₮)`),
       'Цэвэр ашиг (₮)',
       'Хөрөнгө оруулалт (₮)',
       'Үлдэгдэл (₮)',
@@ -508,16 +478,13 @@ export function ReportsView({ user }: { user: SessionUser | null }) {
     const computed = stations.map((st) => ({ st, ...computeStationProfit(st, profitConfigs[st.chargePointId]) }));
     const rows = computed.map((r, i) => [
       i + 1,
-      r.st.cpId,
       r.st.name || r.st.cpId,
-      r.st.sessionsCount,
       Number(r.st.energyKwh.toFixed(2)),
       r.revenue,
+      r.baseFeeAmount,
       r.totalCost,
       r.profit,
-      r.owners,
-      r.support,
-      r.sw,
+      ...splitCols.map((c) => r.splitAmounts[c.name]?.amount ?? 0),
       r.pureProfit,
       r.investment,
       r.remainingInvestment,
@@ -525,15 +492,12 @@ export function ReportsView({ user }: { user: SessionUser | null }) {
     const total = [
       'Нийт',
       `${computed.length} станц`,
-      '',
-      sumOf(computed, (r) => r.st.sessionsCount),
       Number(sumOf(computed, (r) => r.st.energyKwh).toFixed(2)),
       sumOf(computed, (r) => r.revenue),
+      sumOf(computed, (r) => r.baseFeeAmount),
       sumOf(computed, (r) => r.totalCost),
       sumOf(computed, (r) => r.profit),
-      sumOf(computed, (r) => r.owners),
-      sumOf(computed, (r) => r.support),
-      sumOf(computed, (r) => r.sw),
+      ...splitCols.map((c) => sumOf(computed, (r) => r.splitAmounts[c.name]?.amount ?? 0)),
       sumOf(computed, (r) => r.pureProfit),
       sumOf(computed, (r) => r.investment),
       sumOf(computed, (r) => r.remainingInvestment),
@@ -1481,72 +1445,6 @@ export function ReportsView({ user }: { user: SessionUser | null }) {
         />
       </StatGrid>
 
-      {byPaymentMethod.length > 0 && (
-        <Card className="p-3">
-          <div className="flex items-center gap-2 mb-2">
-            <Wallet className="h-3.5 w-3.5 text-[var(--color-fg-muted)]" />
-            <span className="text-xs font-semibold text-[var(--color-fg)]">Төлбөрийн хэлбэрээр</span>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {byPaymentMethod.map((m) => (
-              <div
-                key={m.method}
-                className="flex items-center gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-2)]/40 px-2.5 py-1.5"
-              >
-                <PaymentMethodBadge session={{ paymentMethod: m.method }} />
-                <span className="text-[11px] text-[var(--color-fg-muted)]">{formatNumber(m.sessionsCount)} удаа</span>
-                <span className="font-mono text-xs font-semibold text-[var(--color-fg)]">{formatMoney(m.gross)}</span>
-              </div>
-            ))}
-          </div>
-        </Card>
-      )}
-
-      <PageToolbar>
-          <DateRangePicker
-            className="w-full sm:w-auto min-w-[15rem]"
-            value={range}
-            onChange={(r) => {
-              setRange(
-                r.from || r.to
-                  ? { from: r.from || r.to, to: r.to || r.from }
-                  : currentMonthRange(),
-              );
-            }}
-            aria-label="Тайлангийн хугацаа"
-          />
-
-          <Select
-            value={selectedStation}
-            onChange={(e) => setSelectedStation(e.target.value)}
-            className="h-9 w-full sm:w-44 text-xs font-medium"
-            aria-label="Бүх станц"
-          >
-            <option value="all">Бүх станц</option>
-            {stationOptions.map((cp) => (
-              <option key={cp.id} value={cp.id}>
-                {cp.name || cp.cpId}
-              </option>
-            ))}
-          </Select>
-
-          {!isClient && clientOptions.length > 0 && (
-            <Select
-              value={selectedClient}
-              onChange={(e) => setSelectedClient(e.target.value)}
-              className="h-9 w-full sm:w-40 text-xs font-medium"
-              aria-label="Харилцагч шүүх"
-            >
-              <option value="all">Бүх харилцагч</option>
-              {clientOptions.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </Select>
-          )}
-      </PageToolbar>
-
       {/* 3. Tabs & Table Card directly below resized dashboard */}
       <Card>
         {/* Navigation Tabs */}
@@ -1625,17 +1523,60 @@ export function ReportsView({ user }: { user: SessionUser | null }) {
           </div>
         )}
 
-        {/* Sub-toolbar: Search, Date quick chips, and Excel export */}
+        {/* Sub-toolbar: Date, Station, Client filters, Search, and Excel export */}
         <div className="p-2.5 sm:p-3 border-b border-[var(--color-border)] flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[16rem]">
+            <DateRangePicker
+              className="w-full sm:w-auto min-w-[14rem]"
+              value={range}
+              onChange={(r) => {
+                setRange(
+                  r.from || r.to
+                    ? { from: r.from || r.to, to: r.to || r.from }
+                    : currentMonthRange(),
+                );
+              }}
+              aria-label="Тайлангийн хугацаа"
+            />
+
+            <Select
+              value={selectedStation}
+              onChange={(e) => setSelectedStation(e.target.value)}
+              className="h-9 w-full sm:w-44 text-xs font-medium"
+              aria-label="Бүх станц"
+            >
+              <option value="all">Бүх станц</option>
+              {stationOptions.map((cp) => (
+                <option key={cp.id} value={cp.id}>
+                  {cp.name || cp.cpId}
+                </option>
+              ))}
+            </Select>
+
+            {!isClient && clientOptions.length > 0 && (
+              <Select
+                value={selectedClient}
+                onChange={(e) => setSelectedClient(e.target.value)}
+                className="h-9 w-full sm:w-40 text-xs font-medium"
+                aria-label="Харилцагч шүүх"
+              >
+                <option value="all">Бүх харилцагч</option>
+                {clientOptions.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </Select>
+            )}
+
             {/* Search Box */}
-            <div className="relative flex-1 min-w-[14rem] max-w-sm">
+            <div className="relative flex-1 min-w-[12rem] max-w-xs">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[var(--color-fg-subtle)]" />
               <Input
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Станцын нэр, байршил, ID-аар хайх..."
-                className="h-8 pl-8 pr-7 text-xs w-full"
+                className="h-9 pl-8 pr-7 text-xs w-full"
               />
               {searchQuery ? (
                 <button
@@ -1647,38 +1588,6 @@ export function ReportsView({ user }: { user: SessionUser | null }) {
                   <X className="h-3.5 w-3.5" />
                 </button>
               ) : null}
-            </div>
-
-            {/* Date preset chips */}
-            <div className="hidden sm:flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => setRange(todayRange())}
-                className="px-2.5 py-1 text-[11px] font-medium rounded-md bg-[var(--color-surface-2)] hover:bg-[var(--color-border)] text-[var(--color-fg-muted)] transition-colors border border-[var(--color-border)]"
-              >
-                Өнөөдөр
-              </button>
-              <button
-                type="button"
-                onClick={() => setRange(last7DaysRange())}
-                className="px-2.5 py-1 text-[11px] font-medium rounded-md bg-[var(--color-surface-2)] hover:bg-[var(--color-border)] text-[var(--color-fg-muted)] transition-colors border border-[var(--color-border)]"
-              >
-                Сүүлийн 7 хоног
-              </button>
-              <button
-                type="button"
-                onClick={() => setRange(currentMonthRange())}
-                className="px-2.5 py-1 text-[11px] font-medium rounded-md bg-[var(--color-surface-2)] hover:bg-[var(--color-border)] text-[var(--color-fg-muted)] transition-colors border border-[var(--color-border)]"
-              >
-                Энэ сар
-              </button>
-              <button
-                type="button"
-                onClick={() => setRange(lastMonthRange())}
-                className="px-2.5 py-1 text-[11px] font-medium rounded-md bg-[var(--color-surface-2)] hover:bg-[var(--color-border)] text-[var(--color-fg-muted)] transition-colors border border-[var(--color-border)]"
-              >
-                Өнгөрсөн сар
-              </button>
             </div>
           </div>
 

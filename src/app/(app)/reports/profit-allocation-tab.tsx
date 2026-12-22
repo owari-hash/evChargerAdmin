@@ -1,8 +1,8 @@
 'use client';
 
 import * as React from 'react';
-import { Pencil, RotateCcw } from 'lucide-react';
-import { formatMoney, formatNumber } from '@/lib/format';
+import { Pencil, Plus, RotateCcw, Trash2 } from 'lucide-react';
+import { formatMoney } from '@/lib/format';
 import type { StationReportRow } from '@/lib/types';
 import { Button, Input } from '@/components/ui/primitives';
 import { Modal } from '@/components/ui/modal';
@@ -18,71 +18,207 @@ import {
   TR,
 } from '@/components/ui/table';
 
+export interface ProfitSplitItem {
+  id: string;
+  name: string;
+  percent: number;
+}
+
 export interface StationProfitConfig {
+  /** 3-tier meter difference × coeff × tariff (+ 10% VAT) or direct cost */
+  useMeterCalc: boolean;
+  meterCoeff: number;
+  dayDiff: number;
+  peakDiff: number;
+  nightDiff: number;
+  dayTariff: number;
+  peakTariff: number;
+  nightTariff: number;
+  vatPercent: number;
+  /** Direct cost inputs (used when useMeterCalc is false) */
   dayCost: number;
   eveningCost: number;
   nightCost: number;
+  /** Base station/QPay fee % on revenue (e.g. 1% from C44 = -C42 * F44) */
+  baseFeePct: number;
+  /** Other fixed direct costs (e.g. data SIM) */
   extraCost: number;
-  ownersPct: number;
-  supportPct: number;
-  swPct: number;
+  /** Dynamic profit split recipients */
+  splits: ProfitSplitItem[];
+  /** Total station investment for ROI/payback calculation */
   investment: number;
 }
 
-const DEFAULT_CONFIG: StationProfitConfig = {
-  dayCost: 0,
-  eveningCost: 0,
-  nightCost: 0,
-  extraCost: 0,
-  ownersPct: 20,
-  supportPct: 10,
-  swPct: 10,
-  investment: 0,
-};
+export const DEFAULT_SPLITS: ProfitSplitItem[] = [
+  { id: 'owners', name: 'Эзэмшигч', percent: 20 },
+  { id: 'support', name: 'Дэмжлэг', percent: 10 },
+  { id: 'software', name: 'Программ', percent: 10 },
+];
+
+function createDefaultConfig(): StationProfitConfig {
+  return {
+    useMeterCalc: false,
+    meterCoeff: 40,
+    dayDiff: 0,
+    peakDiff: 0,
+    nightDiff: 0,
+    dayTariff: 278,
+    peakTariff: 417,
+    nightTariff: 168,
+    vatPercent: 10,
+    dayCost: 0,
+    eveningCost: 0,
+    nightCost: 0,
+    baseFeePct: 1,
+    extraCost: 0,
+    splits: DEFAULT_SPLITS.map((s) => ({ ...s })),
+    investment: 0,
+  };
+}
 
 const STORAGE_KEY = 'eplug.reports.profitConfig.v1';
+
+function normalizeConfig(raw: any): StationProfitConfig {
+  const def = createDefaultConfig();
+  if (!raw || typeof raw !== 'object') return def;
+  let splits: ProfitSplitItem[];
+  if (Array.isArray(raw.splits)) {
+    splits = raw.splits.map((s: any, i: number) => ({
+      id: String(s?.id || `split-${i}`),
+      name: String(s?.name || `Хувь ${i + 1}`),
+      percent: Number(s?.percent) || 0,
+    }));
+  } else {
+    splits = [
+      { id: 'owners', name: 'Эзэмшигч', percent: Number(raw.ownersPct ?? 20) },
+      { id: 'support', name: 'Дэмжлэг', percent: Number(raw.supportPct ?? 10) },
+      { id: 'software', name: 'Программ', percent: Number(raw.swPct ?? 10) },
+    ];
+  }
+  return {
+    useMeterCalc: Boolean(raw.useMeterCalc),
+    meterCoeff: Number(raw.meterCoeff ?? 40) || 40,
+    dayDiff: Number(raw.dayDiff) || 0,
+    peakDiff: Number(raw.peakDiff) || 0,
+    nightDiff: Number(raw.nightDiff) || 0,
+    dayTariff: Number(raw.dayTariff ?? 278) || 278,
+    peakTariff: Number(raw.peakTariff ?? 417) || 417,
+    nightTariff: Number(raw.nightTariff ?? 168) || 168,
+    vatPercent: Number(raw.vatPercent ?? 10),
+    dayCost: Number(raw.dayCost) || 0,
+    eveningCost: Number(raw.eveningCost) || 0,
+    nightCost: Number(raw.nightCost) || 0,
+    baseFeePct: raw.baseFeePct !== undefined ? Number(raw.baseFeePct) || 0 : 1,
+    extraCost: Number(raw.extraCost) || 0,
+    splits,
+    investment: Number(raw.investment) || 0,
+  };
+}
 
 export function loadProfitConfigs(): Record<string, StationProfitConfig> {
   if (typeof window === 'undefined') return {};
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return {};
-    return JSON.parse(raw) as Record<string, StationProfitConfig>;
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const out: Record<string, StationProfitConfig> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      out[k] = normalizeConfig(v);
+    }
+    return out;
   } catch {
     return {};
   }
 }
 
+export function collectSplitColumns(
+  stations: StationReportRow[],
+  configs: Record<string, StationProfitConfig>,
+): Array<{ id: string; name: string }> {
+  const seen = new Map<string, string>();
+  for (const st of stations) {
+    const cfg = configs[st.chargePointId] ?? createDefaultConfig();
+    for (const s of cfg.splits) {
+      const key = s.name.trim() || s.id;
+      if (!seen.has(key)) seen.set(key, key);
+    }
+  }
+  if (seen.size === 0) {
+    for (const s of DEFAULT_SPLITS) seen.set(s.name, s.name);
+  }
+  return Array.from(seen.keys()).map((name) => ({ id: name, name }));
+}
+
 export function computeStationProfit(st: StationReportRow, cfg?: StationProfitConfig) {
-  const c = cfg ?? DEFAULT_CONFIG;
-  const totalCost = Math.round(
-    (c.dayCost || 0) + (c.eveningCost || 0) + (c.nightCost || 0) + (c.extraCost || 0),
-  );
+  const c = cfg ?? createDefaultConfig();
   const revenue = Math.round(st.gross ?? 0);
+
+  // Excel Row 24–29: 3-tier meter consumption & VAT or direct cost sum
+  let electricityCost = 0;
+  if (c.useMeterCalc) {
+    const dayKwh = (c.dayDiff || 0) * (c.meterCoeff || 40);
+    const peakKwh = (c.peakDiff || 0) * (c.meterCoeff || 40);
+    const nightKwh = (c.nightDiff || 0) * (c.meterCoeff || 40);
+    const netElec =
+      dayKwh * (c.dayTariff || 0) +
+      peakKwh * (c.peakTariff || 0) +
+      nightKwh * (c.nightTariff || 0);
+    electricityCost = Math.round(netElec * (1 + (c.vatPercent || 0) / 100));
+  } else {
+    electricityCost = Math.round((c.dayCost || 0) + (c.eveningCost || 0) + (c.nightCost || 0));
+  }
+
+  // Excel Row 44: Base fee % of revenue (e.g. QPay 1%)
+  const baseFeeAmount = Math.round((revenue * (c.baseFeePct || 0)) / 100);
+  // Excel Row 46: Total direct cost = electricity + base fee + other fixed costs
+  const totalCost = electricityCost + baseFeeAmount + Math.round(c.extraCost || 0);
+  // Excel Row 47 / M33: Profit = revenue - total cost
   const profit = revenue - totalCost;
-  const owners = Math.round((profit * c.ownersPct) / 100);
-  const support = Math.round((profit * c.supportPct) / 100);
-  const sw = Math.round((profit * c.swPct) / 100);
-  const purePct = Math.max(0, 100 - c.ownersPct - c.supportPct - c.swPct);
-  const pureProfit = profit - owners - support - sw;
+
+  const splitAmounts: Record<string, { amount: number; percent: number }> = {};
+  let allocatedAmount = 0;
+  let allocatedPct = 0;
+  for (const s of c.splits) {
+    const key = s.name.trim() || s.id;
+    const amt = Math.round((profit * s.percent) / 100);
+    const prev = splitAmounts[key];
+    splitAmounts[key] = {
+      amount: (prev?.amount ?? 0) + amt,
+      percent: (prev?.percent ?? 0) + s.percent,
+    };
+    allocatedAmount += amt;
+    allocatedPct += s.percent;
+  }
+
+  // Excel Row 37–38 & Row 45–46: Pure profit, remaining investment, payback & +5% projection
+  const purePct = Math.max(0, Math.round((100 - allocatedPct) * 100) / 100);
+  const pureProfit = profit - allocatedAmount;
   const investment = Math.round(c.investment || 0);
   const remainingInvestment = investment > 0 ? Math.max(0, investment - pureProfit) : 0;
   const paybackMonths =
     investment > 0 && pureProfit > 0 ? Math.ceil(remainingInvestment / pureProfit) : null;
+  const dailyPureProfit = Math.round(pureProfit / 30);
+  const dailyGrowth5 = Math.round((dailyPureProfit * 105) / 100);
+  const monthlyGrowth5 = dailyGrowth5 * 30;
+  const paybackMonthsGrowth5 =
+    investment > 0 && monthlyGrowth5 > 0 ? Math.ceil(remainingInvestment / monthlyGrowth5) : null;
 
   return {
     config: c,
+    electricityCost,
+    baseFeeAmount,
     totalCost,
     revenue,
     profit,
-    owners,
-    support,
-    sw,
+    splitAmounts,
     purePct,
     pureProfit,
     investment,
     remainingInvestment,
     paybackMonths,
+    dailyPureProfit,
+    monthlyGrowth5,
+    paybackMonthsGrowth5,
   };
 }
 
@@ -98,7 +234,12 @@ export function ProfitAllocationTab({
   onSaveConfig: (stationId: string, cfg: StationProfitConfig) => void;
 }) {
   const [editingStation, setEditingStation] = React.useState<StationReportRow | null>(null);
-  const [draft, setDraft] = React.useState<StationProfitConfig>(DEFAULT_CONFIG);
+  const [draft, setDraft] = React.useState<StationProfitConfig>(createDefaultConfig);
+
+  const splitColumns = React.useMemo(
+    () => collectSplitColumns(stations, configs),
+    [stations, configs],
+  );
 
   const rows = React.useMemo(
     () =>
@@ -109,69 +250,61 @@ export function ProfitAllocationTab({
     [stations, configs],
   );
 
-  const totals = React.useMemo(
-    () =>
-      rows.reduce(
-        (acc, r) => {
-          acc.sessions += r.station.sessionsCount;
-          acc.energyKwh += r.station.energyKwh;
-          acc.revenue += r.revenue;
-          acc.totalCost += r.totalCost;
-          acc.profit += r.profit;
-          acc.owners += r.owners;
-          acc.support += r.support;
-          acc.sw += r.sw;
-          acc.pureProfit += r.pureProfit;
-          acc.investment += r.investment;
-          acc.remainingInvestment += r.remainingInvestment;
-          return acc;
-        },
-        {
-          sessions: 0,
-          energyKwh: 0,
-          revenue: 0,
-          totalCost: 0,
-          profit: 0,
-          owners: 0,
-          support: 0,
-          sw: 0,
-          pureProfit: 0,
-          investment: 0,
-          remainingInvestment: 0,
-        },
-      ),
-    [rows],
-  );
+  const totals = React.useMemo(() => {
+    const splitTotals: Record<string, number> = {};
+    for (const col of splitColumns) splitTotals[col.name] = 0;
+
+    let energyKwh = 0;
+    let revenue = 0;
+    let baseFeeAmount = 0;
+    let totalCost = 0;
+    let profit = 0;
+    let pureProfit = 0;
+    let investment = 0;
+    let remainingInvestment = 0;
+
+    for (const r of rows) {
+      energyKwh += r.station.energyKwh;
+      revenue += r.revenue;
+      baseFeeAmount += r.baseFeeAmount;
+      totalCost += r.totalCost;
+      profit += r.profit;
+      pureProfit += r.pureProfit;
+      investment += r.investment;
+      remainingInvestment += r.remainingInvestment;
+      for (const col of splitColumns) {
+        splitTotals[col.name] += r.splitAmounts[col.name]?.amount ?? 0;
+      }
+    }
+
+    return {
+      energyKwh,
+      revenue,
+      baseFeeAmount,
+      totalCost,
+      profit,
+      splitTotals,
+      pureProfit,
+      investment,
+      remainingInvestment,
+    };
+  }, [rows, splitColumns]);
 
   function openEdit(st: StationReportRow) {
     setEditingStation(st);
-    setDraft(configs[st.chargePointId] ?? { ...DEFAULT_CONFIG });
+    const existing = configs[st.chargePointId];
+    setDraft(
+      existing
+        ? { ...existing, splits: existing.splits.map((s) => ({ ...s })) }
+        : createDefaultConfig(),
+    );
   }
 
   const draftPreview = editingStation ? computeStationProfit(editingStation, draft) : null;
+  const colSpan = 10 + splitColumns.length;
 
   return (
     <div className="space-y-4">
-      {/* Compact Profit Split Summary Bar */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5 p-3 sm:p-4 border-b border-[var(--color-border)] bg-[var(--color-surface-2)]/40">
-        <SummaryChip label="Орлого" value={formatMoney(totals.revenue)} />
-        <SummaryChip label="Нийт зардал" value={formatMoney(totals.totalCost)} tone="muted" />
-        <SummaryChip label="Ашиг" value={formatMoney(totals.profit)} tone="brand" />
-        <SummaryChip label="Эзэмшигч" value={formatMoney(totals.owners)} />
-        <SummaryChip label="Support" value={formatMoney(totals.support)} />
-        <SummaryChip label="SW" value={formatMoney(totals.sw)} />
-        <SummaryChip
-          label="Цэвэр ашиг"
-          value={formatMoney(totals.pureProfit)}
-          sub={
-            totals.investment > 0
-              ? `Үлд: ${formatMoney(totals.remainingInvestment)}`
-              : undefined
-          }
-          tone="ok"
-        />
-      </div>
-
       {/* Full Station Table */}
       <TableWrap>
         <Table>
@@ -181,11 +314,14 @@ export function ProfitAllocationTab({
               <TH>Станц</TH>
               <TH align="right" className="text-right">кВт·ц</TH>
               <TH align="right" className="text-right">Орлого</TH>
-              <TH align="right" className="text-right">Зардал</TH>
+              <TH align="right" className="text-right">Суурь хураамж</TH>
+              <TH align="right" className="text-right">Нийт зардал</TH>
               <TH align="right" className="text-right">Ашиг</TH>
-              <TH align="right" className="text-right">Эзэмшигч</TH>
-              <TH align="right" className="text-right">Support</TH>
-              <TH align="right" className="text-right">SW</TH>
+              {splitColumns.map((col) => (
+                <TH key={col.id} align="right" className="text-right">
+                  {col.name}
+                </TH>
+              ))}
               <TH align="right" className="text-right">Цэвэр ашиг</TH>
               <TH align="right" className="text-right">Хөрөнгө ор. / Үлдэгдэл</TH>
               <TH align="center" className="text-center w-16">Тохиргоо</TH>
@@ -193,9 +329,9 @@ export function ProfitAllocationTab({
           </THead>
           <TBody>
             {isLoading && rows.length === 0 ? (
-              <TableLoading colSpan={12} />
+              <TableLoading colSpan={colSpan} />
             ) : rows.length === 0 ? (
-              <TableEmpty colSpan={12}>Станцын мэдээлэл олдсонгүй.</TableEmpty>
+              <TableEmpty colSpan={colSpan}>Станцын мэдээлэл олдсонгүй.</TableEmpty>
             ) : (
               <>
                 {rows.map((r, idx) => (
@@ -208,11 +344,8 @@ export function ProfitAllocationTab({
                       {idx + 1}
                     </TD>
                     <TD>
-                      <div className="font-medium text-xs text-[var(--color-fg)]">
+                      <div className="font-medium text-xs text-[var(--color-fg)] whitespace-nowrap">
                         {r.station.name || r.station.cpId}
-                      </div>
-                      <div className="font-mono text-[10px] text-[var(--color-fg-muted)]">
-                        {r.station.cpId} · {formatNumber(r.station.sessionsCount)} удаа
                       </div>
                     </TD>
                     <TD align="right" className="font-mono text-xs">
@@ -222,23 +355,32 @@ export function ProfitAllocationTab({
                       {formatMoney(r.revenue)}
                     </TD>
                     <TD align="right" className="font-mono text-xs text-[var(--color-fg-muted)]">
+                      <div>{formatMoney(r.baseFeeAmount)}</div>
+                      <div className="text-[10px]">{r.config.baseFeePct}%</div>
+                    </TD>
+                    <TD align="right" className="font-mono text-xs text-[var(--color-fg-muted)]">
                       {formatMoney(r.totalCost)}
                     </TD>
                     <TD align="right" className="font-mono text-xs font-semibold text-emerald-500">
                       {formatMoney(r.profit)}
                     </TD>
-                    <TD align="right" className="font-mono text-xs">
-                      <div>{formatMoney(r.owners)}</div>
-                      <div className="text-[10px] text-[var(--color-fg-muted)]">{r.config.ownersPct}%</div>
-                    </TD>
-                    <TD align="right" className="font-mono text-xs">
-                      <div>{formatMoney(r.support)}</div>
-                      <div className="text-[10px] text-[var(--color-fg-muted)]">{r.config.supportPct}%</div>
-                    </TD>
-                    <TD align="right" className="font-mono text-xs">
-                      <div>{formatMoney(r.sw)}</div>
-                      <div className="text-[10px] text-[var(--color-fg-muted)]">{r.config.swPct}%</div>
-                    </TD>
+                    {splitColumns.map((col) => {
+                      const entry = r.splitAmounts[col.name];
+                      return (
+                        <TD key={col.id} align="right" className="font-mono text-xs">
+                          {entry ? (
+                            <>
+                              <div>{formatMoney(entry.amount)}</div>
+                              <div className="text-[10px] text-[var(--color-fg-muted)]">
+                                {entry.percent}%
+                              </div>
+                            </>
+                          ) : (
+                            <span className="text-[var(--color-fg-subtle)]">—</span>
+                          )}
+                        </TD>
+                      );
+                    })}
                     <TD align="right" className="font-mono text-xs font-bold text-emerald-500">
                       <div>{formatMoney(r.pureProfit)}</div>
                       <div className="text-[10px] font-normal text-[var(--color-fg-muted)]">{r.purePct}%</div>
@@ -279,13 +421,16 @@ export function ProfitAllocationTab({
                     {totals.energyKwh.toFixed(2)}
                   </TD>
                   <TD align="right" className="font-mono text-xs">{formatMoney(totals.revenue)}</TD>
+                  <TD align="right" className="font-mono text-xs">{formatMoney(totals.baseFeeAmount)}</TD>
                   <TD align="right" className="font-mono text-xs">{formatMoney(totals.totalCost)}</TD>
                   <TD align="right" className="font-mono text-xs text-emerald-500">
                     {formatMoney(totals.profit)}
                   </TD>
-                  <TD align="right" className="font-mono text-xs">{formatMoney(totals.owners)}</TD>
-                  <TD align="right" className="font-mono text-xs">{formatMoney(totals.support)}</TD>
-                  <TD align="right" className="font-mono text-xs">{formatMoney(totals.sw)}</TD>
+                  {splitColumns.map((col) => (
+                    <TD key={col.id} align="right" className="font-mono text-xs">
+                      {formatMoney(totals.splitTotals[col.name] ?? 0)}
+                    </TD>
+                  ))}
                   <TD align="right" className="font-mono text-xs text-emerald-500">
                     {formatMoney(totals.pureProfit)}
                   </TD>
@@ -304,7 +449,7 @@ export function ProfitAllocationTab({
       <Modal
         open={!!editingStation}
         onClose={() => setEditingStation(null)}
-        title={`Орлого, зардал & хуваарилалт — ${editingStation?.name || editingStation?.cpId || ''}`}
+        title={`Орлого, зардал ба хуваарилалт — ${editingStation?.name || editingStation?.cpId || ''}`}
         size="lg"
       >
         {editingStation && draftPreview && (
@@ -316,81 +461,175 @@ export function ProfitAllocationTab({
             }}
             className="space-y-4"
           >
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            {/* Electricity Cost Mode Toggle */}
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-2)]/50 px-3 py-2">
+              <span className="text-xs font-medium">Цахилгааны зардлын горим</span>
+              <div className="inline-flex rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] p-0.5 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setDraft((d) => ({ ...d, useMeterCalc: false }))}
+                  className={`px-2.5 py-1 rounded ${
+                    !draft.useMeterCalc
+                      ? 'bg-emerald-500/15 text-emerald-500 font-semibold'
+                      : 'text-[var(--color-fg-muted)]'
+                  }`}
+                >
+                  Шууд дүнгээр
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDraft((d) => ({ ...d, useMeterCalc: true }))}
+                  className={`px-2.5 py-1 rounded ${
+                    draft.useMeterCalc
+                      ? 'bg-emerald-500/15 text-emerald-500 font-semibold'
+                      : 'text-[var(--color-fg-muted)]'
+                  }`}
+                >
+                  3 шатлалт тоолуур
+                </button>
+              </div>
+            </div>
+
+            {!draft.useMeterCalc ? (
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                <div className="space-y-1">
+                  <label className="text-xs font-medium">Өдрийн зардал (₮)</label>
+                  <Input
+                    type="number"
+                    min={0}
+                    value={draft.dayCost || ''}
+                    onChange={(e) => setDraft((d) => ({ ...d, dayCost: Number(e.target.value) || 0 }))}
+                    placeholder="15000"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-medium">Оройн зардал (₮)</label>
+                  <Input
+                    type="number"
+                    min={0}
+                    value={draft.eveningCost || ''}
+                    onChange={(e) => setDraft((d) => ({ ...d, eveningCost: Number(e.target.value) || 0 }))}
+                    placeholder="25000"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-medium">Шөнийн зардал (₮)</label>
+                  <Input
+                    type="number"
+                    min={0}
+                    value={draft.nightCost || ''}
+                    onChange={(e) => setDraft((d) => ({ ...d, nightCost: Number(e.target.value) || 0 }))}
+                    placeholder="15000"
+                  />
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-2.5 rounded-lg border border-[var(--color-border)] p-3">
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-medium">Өдөр заалт зөрүү</label>
+                    <Input
+                      type="number"
+                      min={0}
+                      step="0.01"
+                      value={draft.dayDiff || ''}
+                      onChange={(e) => setDraft((d) => ({ ...d, dayDiff: Number(e.target.value) || 0 }))}
+                      placeholder="52.74"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-medium">Оргил заалт зөрүү</label>
+                    <Input
+                      type="number"
+                      min={0}
+                      step="0.01"
+                      value={draft.peakDiff || ''}
+                      onChange={(e) => setDraft((d) => ({ ...d, peakDiff: Number(e.target.value) || 0 }))}
+                      placeholder="21.60"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-medium">Шөнө заалт зөрүү</label>
+                    <Input
+                      type="number"
+                      min={0}
+                      step="0.01"
+                      value={draft.nightDiff || ''}
+                      onChange={(e) => setDraft((d) => ({ ...d, nightDiff: Number(e.target.value) || 0 }))}
+                      placeholder="25.67"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-medium">Коэффициент</label>
+                    <Input
+                      type="number"
+                      min={1}
+                      value={draft.meterCoeff}
+                      onChange={(e) => setDraft((d) => ({ ...d, meterCoeff: Number(e.target.value) || 1 }))}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-medium">НӨАТ (%)</label>
+                    <Input
+                      type="number"
+                      min={0}
+                      value={draft.vatPercent}
+                      onChange={(e) => setDraft((d) => ({ ...d, vatPercent: Number(e.target.value) || 0 }))}
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  <div className="space-y-1">
+                    <label className="text-[11px] text-[var(--color-fg-muted)]">Өдрийн тариф (₮)</label>
+                    <Input
+                      type="number"
+                      min={0}
+                      value={draft.dayTariff}
+                      onChange={(e) => setDraft((d) => ({ ...d, dayTariff: Number(e.target.value) || 0 }))}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[11px] text-[var(--color-fg-muted)]">Оргил тариф (₮)</label>
+                    <Input
+                      type="number"
+                      min={0}
+                      value={draft.peakTariff}
+                      onChange={(e) => setDraft((d) => ({ ...d, peakTariff: Number(e.target.value) || 0 }))}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[11px] text-[var(--color-fg-muted)]">Шөнийн тариф (₮)</label>
+                    <Input
+                      type="number"
+                      min={0}
+                      value={draft.nightTariff}
+                      onChange={(e) => setDraft((d) => ({ ...d, nightTariff: Number(e.target.value) || 0 }))}
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               <div className="space-y-1">
-                <label className="text-xs font-medium">Өдөр зардал (₮)</label>
+                <label className="text-xs font-medium">Станцын суурь хураамж / QPay (%)</label>
                 <Input
                   type="number"
                   min={0}
-                  value={draft.dayCost || ''}
-                  onChange={(e) => setDraft((d) => ({ ...d, dayCost: Number(e.target.value) || 0 }))}
-                  placeholder="15000"
+                  max={100}
+                  step="0.1"
+                  value={draft.baseFeePct}
+                  onChange={(e) => setDraft((d) => ({ ...d, baseFeePct: Number(e.target.value) || 0 }))}
                 />
               </div>
               <div className="space-y-1">
-                <label className="text-xs font-medium">Орой зардал (₮)</label>
-                <Input
-                  type="number"
-                  min={0}
-                  value={draft.eveningCost || ''}
-                  onChange={(e) => setDraft((d) => ({ ...d, eveningCost: Number(e.target.value) || 0 }))}
-                  placeholder="25000"
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-medium">Шөнө зардал (₮)</label>
-                <Input
-                  type="number"
-                  min={0}
-                  value={draft.nightCost || ''}
-                  onChange={(e) => setDraft((d) => ({ ...d, nightCost: Number(e.target.value) || 0 }))}
-                  placeholder="15000"
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-medium">Бусад зардал (₮)</label>
+                <label className="text-xs font-medium">Бусад шууд зардал / Дата сим (₮)</label>
                 <Input
                   type="number"
                   min={0}
                   value={draft.extraCost || ''}
                   onChange={(e) => setDraft((d) => ({ ...d, extraCost: Number(e.target.value) || 0 }))}
                   placeholder="10000"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-              <div className="space-y-1">
-                <label className="text-xs font-medium">Эзэмшигч (%)</label>
-                <Input
-                  type="number"
-                  min={0}
-                  max={100}
-                  step="0.5"
-                  value={draft.ownersPct}
-                  onChange={(e) => setDraft((d) => ({ ...d, ownersPct: Number(e.target.value) || 0 }))}
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-medium">Support (%)</label>
-                <Input
-                  type="number"
-                  min={0}
-                  max={100}
-                  step="0.5"
-                  value={draft.supportPct}
-                  onChange={(e) => setDraft((d) => ({ ...d, supportPct: Number(e.target.value) || 0 }))}
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-medium">SW (%)</label>
-                <Input
-                  type="number"
-                  min={0}
-                  max={100}
-                  step="0.5"
-                  value={draft.swPct}
-                  onChange={(e) => setDraft((d) => ({ ...d, swPct: Number(e.target.value) || 0 }))}
                 />
               </div>
               <div className="space-y-1">
@@ -405,43 +644,142 @@ export function ProfitAllocationTab({
               </div>
             </div>
 
-            <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-2)] p-3 text-xs space-y-1.5 font-mono">
-              <div className="flex justify-between">
-                <span className="text-[var(--color-fg-muted)]">Нийт зардал (total cost):</span>
-                <span>{formatMoney(draftPreview.totalCost)}</span>
+            {/* Dynamic Profit Split Recipients */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-medium">Ашгийн хуваарилалт (Нэр ба %)</label>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  onClick={() =>
+                    setDraft((d) => ({
+                      ...d,
+                      splits: [
+                        ...d.splits,
+                        { id: `split-${Date.now()}`, name: `Хүлээн авагч ${d.splits.length + 1}`, percent: 0 },
+                      ],
+                    }))
+                  }
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Хувь нэмэх
+                </Button>
               </div>
+              <div className="space-y-2">
+                {draft.splits.map((s, i) => (
+                  <div key={s.id} className="flex items-center gap-2">
+                    <Input
+                      value={s.name}
+                      onChange={(e) =>
+                        setDraft((d) => ({
+                          ...d,
+                          splits: d.splits.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)),
+                        }))
+                      }
+                      placeholder="Нэр (жишээ: Эзэмшигч)"
+                      className="flex-1"
+                    />
+                    <div className="relative w-28">
+                      <Input
+                        type="number"
+                        min={0}
+                        max={100}
+                        step="0.5"
+                        value={s.percent}
+                        onChange={(e) =>
+                          setDraft((d) => ({
+                            ...d,
+                            splits: d.splits.map((x, j) =>
+                              j === i ? { ...x, percent: Number(e.target.value) || 0 } : x,
+                            ),
+                          }))
+                        }
+                        className="pr-7"
+                      />
+                      <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-[var(--color-fg-muted)]">
+                        %
+                      </span>
+                    </div>
+                    <Button
+                      type="button"
+                      size="icon"
+                      variant="ghost"
+                      onClick={() =>
+                        setDraft((d) => ({
+                          ...d,
+                          splits: d.splits.filter((_, j) => j !== i),
+                        }))
+                      }
+                      aria-label="Устгах"
+                    >
+                      <Trash2 className="h-3.5 w-3.5 text-[var(--color-danger)]" />
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-2)] p-3 text-xs space-y-1.5 font-mono">
               <div className="flex justify-between">
                 <span className="text-[var(--color-fg-muted)]">Орлого:</span>
                 <span>{formatMoney(draftPreview.revenue)}</span>
               </div>
-              <div className="flex justify-between font-semibold">
-                <span className="text-[var(--color-fg-muted)]">Ашиг:</span>
+              <div className="flex justify-between text-[var(--color-fg-muted)]">
+                <span>Цахилгааны зардал:</span>
+                <span>-{formatMoney(draftPreview.electricityCost)}</span>
+              </div>
+              <div className="flex justify-between text-[var(--color-fg-muted)]">
+                <span>Суурь хураамж ({draft.baseFeePct}%):</span>
+                <span>-{formatMoney(draftPreview.baseFeeAmount)}</span>
+              </div>
+              {draft.extraCost > 0 && (
+                <div className="flex justify-between text-[var(--color-fg-muted)]">
+                  <span>Бусад зардал:</span>
+                  <span>-{formatMoney(draft.extraCost)}</span>
+                </div>
+              )}
+              <div className="flex justify-between">
+                <span className="text-[var(--color-fg-muted)]">Нийт зардал:</span>
+                <span>{formatMoney(draftPreview.totalCost)}</span>
+              </div>
+              <div className="flex justify-between font-semibold border-t border-[var(--color-border)] pt-1.5">
+                <span className="text-[var(--color-fg-muted)]">Хуваарилагдах ашиг:</span>
                 <span className="text-emerald-500">{formatMoney(draftPreview.profit)}</span>
               </div>
-              <div className="flex justify-between">
-                <span className="text-[var(--color-fg-muted)]">Эзэмшигч ({draft.ownersPct}%):</span>
-                <span>{formatMoney(draftPreview.owners)}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-[var(--color-fg-muted)]">Support ({draft.supportPct}%):</span>
-                <span>{formatMoney(draftPreview.support)}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-[var(--color-fg-muted)]">SW ({draft.swPct}%):</span>
-                <span>{formatMoney(draftPreview.sw)}</span>
-              </div>
+              {draft.splits.map((s) => {
+                const key = s.name.trim() || s.id;
+                const amt = Math.round((draftPreview.profit * s.percent) / 100);
+                return (
+                  <div key={s.id} className="flex justify-between">
+                    <span className="text-[var(--color-fg-muted)]">
+                      {key} ({s.percent}%):
+                    </span>
+                    <span>{formatMoney(amt)}</span>
+                  </div>
+                );
+              })}
               <div className="flex justify-between font-bold border-t border-[var(--color-border)] pt-1.5">
                 <span>Цэвэр ашиг ({draftPreview.purePct}%):</span>
                 <span className="text-emerald-500">{formatMoney(draftPreview.pureProfit)}</span>
               </div>
               {draftPreview.investment > 0 && (
-                <div className="flex justify-between text-[var(--color-fg-muted)]">
-                  <span>Хөрөнгө оруулалт үлдэгдэл:</span>
-                  <span>
-                    {formatMoney(draftPreview.remainingInvestment)}
-                    {draftPreview.paybackMonths != null ? ` (~${draftPreview.paybackMonths} сар)` : ''}
-                  </span>
-                </div>
+                <>
+                  <div className="flex justify-between text-[var(--color-fg-muted)]">
+                    <span>Хөрөнгө оруулалт үлдэгдэл:</span>
+                    <span>
+                      {formatMoney(draftPreview.remainingInvestment)}
+                      {draftPreview.paybackMonths != null ? ` (~${draftPreview.paybackMonths} сар)` : ''}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-[var(--color-fg-muted)]">
+                    <span>Өдрийн ашиг / +5% өсөлттэй сар:</span>
+                    <span>
+                      {formatMoney(draftPreview.dailyPureProfit)} / {formatMoney(draftPreview.monthlyGrowth5)}
+                      {draftPreview.paybackMonthsGrowth5 != null ? ` (~${draftPreview.paybackMonthsGrowth5} сар)` : ''}
+                    </span>
+                  </div>
+                </>
               )}
             </div>
 
@@ -450,7 +788,7 @@ export function ProfitAllocationTab({
                 type="button"
                 variant="ghost"
                 size="sm"
-                onClick={() => setDraft({ ...DEFAULT_CONFIG })}
+                onClick={() => setDraft(createDefaultConfig())}
               >
                 <RotateCcw className="h-3.5 w-3.5" />
                 Анхны утга
@@ -484,7 +822,7 @@ function SummaryChip({
 }) {
   return (
     <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2">
-      <div className="text-[10px] font-medium uppercase tracking-wide text-[var(--color-fg-muted)]">
+      <div className="text-[10px] font-medium uppercase tracking-wide text-[var(--color-fg-muted)] truncate">
         {label}
       </div>
       <div

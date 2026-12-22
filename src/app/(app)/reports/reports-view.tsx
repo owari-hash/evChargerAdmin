@@ -237,7 +237,7 @@ export function ReportsView({ user }: { user: SessionUser | null }) {
   const [range, setRange] = React.useState<DateRange>(currentMonthRange);
   const [selectedStation, setSelectedStation] = React.useState<string>('all');
   const [selectedClient, setSelectedClient] = React.useState<string>(user?.clientId ?? 'all');
-  const [activeTab, setActiveTab] = React.useState<TabKey>('profit');
+  const [activeTab, setActiveTab] = React.useState<TabKey>(isClient ? 'stations' : 'profit');
   const [searchQuery, setSearchQuery] = React.useState<string>('');
   const activeYearMonth = React.useMemo(
     () => (range.to || range.from || toIsoDate(new Date())).slice(0, 7),
@@ -256,7 +256,7 @@ export function ReportsView({ user }: { user: SessionUser | null }) {
       string,
       { yearMonth: string; dayCurr: number | null; peakCurr: number | null; nightCurr: number | null }
     >;
-  }>(apiUrl('reports/profit-configs', { yearMonth: activeYearMonth }), fetcher, {
+  }>(!isClient ? apiUrl('reports/profit-configs', { yearMonth: activeYearMonth }) : null, fetcher, {
     keepPreviousData: true,
   });
 
@@ -1527,19 +1527,21 @@ export function ReportsView({ user }: { user: SessionUser | null }) {
       <Card>
         {/* Navigation Tabs */}
         <div className="flex border-b border-[var(--color-border)] px-3 sm:px-4 bg-[var(--color-surface)]/60 overflow-x-auto no-scrollbar">
-          <button
-            type="button"
-            onClick={() => setActiveTab('profit')}
-            className={cn(
-              'py-2.5 px-3 text-xs font-medium border-b-2 transition-colors flex items-center gap-1.5 whitespace-nowrap',
-              activeTab === 'profit'
-                ? 'border-emerald-500 text-emerald-500 font-semibold'
-                : 'border-transparent text-[var(--color-fg-muted)] hover:text-[var(--color-fg)]',
-            )}
-          >
-            <Coins className="h-3.5 w-3.5" />
-            Орлого ба Ашиг ({stations.length})
-          </button>
+          {!isClient && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('profit')}
+              className={cn(
+                'py-2.5 px-3 text-xs font-medium border-b-2 transition-colors flex items-center gap-1.5 whitespace-nowrap',
+                activeTab === 'profit'
+                  ? 'border-emerald-500 text-emerald-500 font-semibold'
+                  : 'border-transparent text-[var(--color-fg-muted)] hover:text-[var(--color-fg)]',
+              )}
+            >
+              <Coins className="h-3.5 w-3.5" />
+              Орлого ба Ашиг ({stations.length})
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setActiveTab('stations')}
@@ -1736,8 +1738,8 @@ export function ReportsView({ user }: { user: SessionUser | null }) {
           </div>
         </div>
 
-        {/* TAB 0: Орлого ба Ашиг (Profit & Investment Split across all / filtered stations) */}
-        {activeTab === 'profit' && (
+        {/* TAB 0: Орлого ба Ашиг (Profit & Investment Split — admins/operators only) */}
+        {!isClient && activeTab === 'profit' && (
           <ProfitAllocationTab
             stations={stations}
             isLoading={isLoading}

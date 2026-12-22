@@ -81,7 +81,7 @@ export function createDefaultConfig(): StationProfitConfig {
     dayCost: 0,
     eveningCost: 0,
     nightCost: 0,
-    baseFeePct: 1,
+    baseFeePct: 0,
     extraCost: 0,
     splits: DEFAULT_SPLITS.map((s) => ({ ...s })),
     investment: 0,
@@ -132,7 +132,7 @@ export function normalizeConfig(raw: any): StationProfitConfig {
     dayCost: Number(raw.dayCost) || 0,
     eveningCost: Number(raw.eveningCost) || 0,
     nightCost: Number(raw.nightCost) || 0,
-    baseFeePct: raw.baseFeePct !== undefined ? Number(raw.baseFeePct) || 0 : 1,
+    baseFeePct: 0,
     extraCost: Number(raw.extraCost) || 0,
     splits,
     investment: Number(raw.investment) || 0,
@@ -202,11 +202,9 @@ export function computeStationProfit(st: StationReportRow, cfg?: StationProfitCo
     electricityCost = Math.round((c.dayCost || 0) + (c.eveningCost || 0) + (c.nightCost || 0));
   }
 
-  // Excel Row 44: Base fee % of revenue (e.g. QPay 1%)
-  const baseFeeAmount = Math.round((revenue * (c.baseFeePct || 0)) / 100);
-  // Excel Row 46: Total direct cost = electricity + base fee + other fixed costs
-  const totalCost = electricityCost + baseFeeAmount + Math.round(c.extraCost || 0);
-  // Excel Row 47 / M33: Profit = revenue - total cost
+  // Total direct cost = electricity + other fixed costs
+  const totalCost = electricityCost + Math.round(c.extraCost || 0);
+  // Profit = revenue - total cost
   const profit = revenue - totalCost;
 
   const splitAmounts: Record<string, { amount: number; percent: number }> = {};
@@ -226,21 +224,25 @@ export function computeStationProfit(st: StationReportRow, cfg?: StationProfitCo
 
   // Excel Row 37–38 & Row 45–46: Pure profit, remaining investment, payback & +5% projection
   const purePct = Math.max(0, Math.round((100 - allocatedPct) * 100) / 100);
-  const pureProfit = profit - allocatedAmount;
+  const pureProfit = purePct <= 0 ? 0 : profit - allocatedAmount;
   const investment = Math.round(c.investment || 0);
   const remainingInvestment = investment > 0 ? Math.max(0, investment - pureProfit) : 0;
   const paybackMonths =
-    investment > 0 && pureProfit > 0 ? Math.ceil(remainingInvestment / pureProfit) : null;
+    investment > 0 && purePct > 0 && pureProfit > 0
+      ? Math.max(1, Math.round(remainingInvestment / pureProfit))
+      : null;
   const dailyPureProfit = Math.round(pureProfit / 30);
-  const dailyGrowth5 = Math.round((dailyPureProfit * 105) / 100);
-  const monthlyGrowth5 = dailyGrowth5 * 30;
+  const dailyGrowth5 = (pureProfit / 30) * 1.05;
+  const monthlyGrowth5 = Math.round(dailyGrowth5 * 30);
   const paybackMonthsGrowth5 =
-    investment > 0 && monthlyGrowth5 > 0 ? Math.ceil(remainingInvestment / monthlyGrowth5) : null;
+    investment > 0 && purePct > 0 && monthlyGrowth5 > 0
+      ? Math.max(1, Math.round(remainingInvestment / monthlyGrowth5))
+      : null;
 
   return {
     config: c,
     electricityCost,
-    baseFeeAmount,
+    baseFeeAmount: 0,
     totalCost,
     revenue,
     profit,
@@ -339,13 +341,7 @@ export function ProfitAllocationTab({
   }
 
   const draftPreview = editingStation ? computeStationProfit(editingStation, draft) : null;
-  const colSpan = 11 + splitColumns.length;
-
-  const baseFeeTitlePct = React.useMemo(() => {
-    const pcts = Array.from(new Set(rows.map((r) => r.config.baseFeePct)));
-    if (pcts.length === 0) return '1%';
-    return pcts.length === 1 ? `${pcts[0]}%` : `${Math.min(...pcts)}–${Math.max(...pcts)}%`;
-  }, [rows]);
+  const colSpan = 10 + splitColumns.length;
 
   const pureTitlePct = React.useMemo(() => {
     const pcts = Array.from(new Set(rows.map((r) => r.purePct)));
@@ -366,7 +362,6 @@ export function ProfitAllocationTab({
               <TH align="left" className="text-left">Станц</TH>
               <TH align="center" className="text-center">кВт·ц</TH>
               <TH align="right" className="text-right">Орлого</TH>
-              <TH align="right" className="text-right">Суурь хураамж ({baseFeeTitlePct})</TH>
               <TH align="right" className="text-right">Нийт зардал</TH>
               <TH align="right" className="text-right">Ашиг</TH>
               {splitColumns.map((col) => (
@@ -406,9 +401,6 @@ export function ProfitAllocationTab({
                     </TD>
                     <TD align="right" className="font-mono text-xs font-semibold">
                       {fmtAmt(r.revenue)}
-                    </TD>
-                    <TD align="right" className="font-mono text-xs text-[var(--color-fg-muted)]">
-                      {fmtAmt(r.baseFeeAmount)}
                     </TD>
                     <TD align="right" className="font-mono text-xs text-[var(--color-fg-muted)]">
                       {fmtAmt(r.totalCost)}
@@ -470,7 +462,6 @@ export function ProfitAllocationTab({
                     {totals.energyKwh.toFixed(2)}
                   </TD>
                   <TD align="right" className="font-mono text-xs">{fmtAmt(totals.revenue)}</TD>
-                  <TD align="right" className="font-mono text-xs">{fmtAmt(totals.baseFeeAmount)}</TD>
                   <TD align="right" className="font-mono text-xs">{fmtAmt(totals.totalCost)}</TD>
                   <TD align="right" className="font-mono text-xs text-emerald-500">
                     {fmtAmt(totals.profit)}
@@ -611,35 +602,22 @@ export function ProfitAllocationTab({
                   return (
                     <div key={diffKey} className="grid grid-cols-4 gap-2 items-center">
                       <span className="text-xs font-medium text-[var(--color-fg)]">{label}</span>
-                      <Input
-                        type="number"
-                        min={0}
-                        step="0.01"
-                        value={prevVal ?? ''}
-                        onChange={(e) => {
-                          const raw = e.target.value;
-                          updateReadings(raw === '' ? null : Number(raw), currVal);
-                        }}
+                      <MoneyInput
+                        value={prevVal}
+                        allowNull
+                        onChangeNullable={(val) => updateReadings(val, currVal)}
                         placeholder="Өмнөх"
                       />
-                      <Input
-                        type="number"
-                        min={0}
-                        step="0.01"
-                        value={currVal ?? ''}
-                        onChange={(e) => {
-                          const raw = e.target.value;
-                          updateReadings(prevVal, raw === '' ? null : Number(raw));
-                        }}
+                      <MoneyInput
+                        value={currVal}
+                        allowNull
+                        onChangeNullable={(val) => updateReadings(prevVal, val)}
                         placeholder="Одоогийн"
                       />
-                      <Input
-                        type="number"
-                        min={0}
-                        step="0.01"
-                        value={diffVal || ''}
-                        onChange={(e) =>
-                          setDraft((d) => ({ ...d, [diffKey]: Number(e.target.value) || 0 }))
+                      <MoneyInput
+                        value={diffVal}
+                        onChange={(val) =>
+                          setDraft((d) => ({ ...d, [diffKey]: val }))
                         }
                         placeholder="Зөрүү"
                       />
@@ -667,49 +645,30 @@ export function ProfitAllocationTab({
                   </div>
                   <div className="space-y-1">
                     <label className="text-[11px] text-[var(--color-fg-muted)]">Өдрийн тариф (₮)</label>
-                    <Input
-                      type="number"
-                      min={0}
+                    <MoneyInput
                       value={draft.dayTariff}
-                      onChange={(e) => setDraft((d) => ({ ...d, dayTariff: Number(e.target.value) || 0 }))}
+                      onChange={(v) => setDraft((d) => ({ ...d, dayTariff: v }))}
                     />
                   </div>
                   <div className="space-y-1">
                     <label className="text-[11px] text-[var(--color-fg-muted)]">Оргил тариф (₮)</label>
-                    <Input
-                      type="number"
-                      min={0}
+                    <MoneyInput
                       value={draft.peakTariff}
-                      onChange={(e) => setDraft((d) => ({ ...d, peakTariff: Number(e.target.value) || 0 }))}
+                      onChange={(v) => setDraft((d) => ({ ...d, peakTariff: v }))}
                     />
                   </div>
                   <div className="space-y-1">
                     <label className="text-[11px] text-[var(--color-fg-muted)]">Шөнийн тариф (₮)</label>
-                    <Input
-                      type="number"
-                      min={0}
+                    <MoneyInput
                       value={draft.nightTariff}
-                      onChange={(e) => setDraft((d) => ({ ...d, nightTariff: Number(e.target.value) || 0 }))}
+                      onChange={(v) => setDraft((d) => ({ ...d, nightTariff: v }))}
                     />
                   </div>
                 </div>
               </div>
             )}
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 items-end">
-              <div className="space-y-1">
-                <label className="block truncate text-xs font-medium" title="Станцын суурь хураамж / QPay (%)">
-                  Суурь хураамж / QPay (%)
-                </label>
-                <Input
-                  type="number"
-                  min={0}
-                  max={100}
-                  step="0.1"
-                  value={draft.baseFeePct}
-                  onChange={(e) => setDraft((d) => ({ ...d, baseFeePct: Number(e.target.value) || 0 }))}
-                />
-              </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 items-end">
               <div className="space-y-1">
                 <label className="block truncate text-xs font-medium" title="Бусад зардал (₮)">
                   Бусад зардал (₮)
@@ -817,10 +776,6 @@ export function ProfitAllocationTab({
                 <span>Цахилгааны зардал:</span>
                 <span>-{formatMoney(draftPreview.electricityCost)}</span>
               </div>
-              <div className="flex justify-between text-[var(--color-fg-muted)]">
-                <span>Суурь хураамж ({draft.baseFeePct}%):</span>
-                <span>-{formatMoney(draftPreview.baseFeeAmount)}</span>
-              </div>
               {draft.extraCost > 0 && (
                 <div className="flex justify-between text-[var(--color-fg-muted)]">
                   <span>Бусад зардал:</span>
@@ -897,8 +852,9 @@ export function ProfitAllocationTab({
   );
 }
 
-function formatCommaDecimal(n: number): string {
-  if (!n) return '';
+function formatCommaDecimal(n: number | null | undefined, allowZero = false): string {
+  if (n === null || n === undefined) return '';
+  if (n === 0 && !allowZero) return '';
   return n.toLocaleString('en-US', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
@@ -908,49 +864,61 @@ function formatCommaDecimal(n: number): string {
 function MoneyInput({
   value,
   onChange,
+  onChangeNullable,
+  allowNull = false,
   placeholder,
 }: {
-  value: number;
-  onChange: (n: number) => void;
+  value: number | null;
+  onChange?: (n: number) => void;
+  onChangeNullable?: (n: number | null) => void;
+  allowNull?: boolean;
   placeholder?: string;
 }) {
   const [focused, setFocused] = React.useState(false);
-  const [raw, setRaw] = React.useState(() => formatCommaDecimal(value));
+  const [raw, setRaw] = React.useState(() => formatCommaDecimal(value, allowNull));
 
   React.useEffect(() => {
     if (!focused) {
-      setRaw(formatCommaDecimal(value));
+      setRaw(formatCommaDecimal(value, allowNull));
     }
-  }, [value, focused]);
+  }, [value, focused, allowNull]);
 
   return (
     <Input
       type="text"
       inputMode="decimal"
       className="font-mono"
-      value={focused ? raw : formatCommaDecimal(value)}
+      value={focused ? raw : formatCommaDecimal(value, allowNull)}
       placeholder={placeholder}
       onFocus={() => {
         setFocused(true);
-        setRaw(
-          value
-            ? value.toLocaleString('en-US', { maximumFractionDigits: 2 })
-            : '',
-        );
+        if (value === null || value === undefined || (value === 0 && !allowNull)) {
+          setRaw('');
+        } else {
+          setRaw(value.toLocaleString('en-US', { maximumFractionDigits: 2 }));
+        }
       }}
       onBlur={() => {
         setFocused(false);
-        setRaw(formatCommaDecimal(value));
+        setRaw(formatCommaDecimal(value, allowNull));
       }}
       onChange={(e) => {
         const cleaned = e.target.value.replace(/[^0-9.]/g, '');
+        if (!cleaned) {
+          setRaw('');
+          if (onChangeNullable) onChangeNullable(null);
+          if (onChange) onChange(0);
+          return;
+        }
         const parts = cleaned.split('.');
         const intPart = parts[0] ?? '';
         const decPart = parts.length > 1 ? `.${parts.slice(1).join('').slice(0, 2)}` : '';
         const formattedInt = intPart ? Number(intPart).toLocaleString('en-US') : '';
         setRaw(`${formattedInt}${decPart}`);
         const num = Number(`${intPart}${decPart}`);
-        onChange(Number.isFinite(num) ? num : 0);
+        const valid = Number.isFinite(num) ? num : 0;
+        if (onChangeNullable) onChangeNullable(valid);
+        if (onChange) onChange(valid);
       }}
     />
   );

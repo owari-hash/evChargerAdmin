@@ -2,7 +2,7 @@
 
 import * as React from 'react';
 import { Pencil, Plus, RotateCcw, Trash2 } from 'lucide-react';
-import { formatMoney } from '@/lib/format';
+import { formatMoney, formatNumber } from '@/lib/format';
 import type { StationReportRow } from '@/lib/types';
 import { Button, Input } from '@/components/ui/primitives';
 import { Modal } from '@/components/ui/modal';
@@ -28,8 +28,14 @@ export interface StationProfitConfig {
   /** 3-tier meter difference × coeff × tariff (+ 10% VAT) or direct cost */
   useMeterCalc: boolean;
   meterCoeff: number;
+  dayPrev: number | null;
+  dayCurr: number | null;
   dayDiff: number;
+  peakPrev: number | null;
+  peakCurr: number | null;
   peakDiff: number;
+  nightPrev: number | null;
+  nightCurr: number | null;
   nightDiff: number;
   dayTariff: number;
   peakTariff: number;
@@ -55,12 +61,18 @@ export const DEFAULT_SPLITS: ProfitSplitItem[] = [
   { id: 'software', name: 'Программ', percent: 10 },
 ];
 
-function createDefaultConfig(): StationProfitConfig {
+export function createDefaultConfig(): StationProfitConfig {
   return {
     useMeterCalc: false,
     meterCoeff: 40,
+    dayPrev: null,
+    dayCurr: null,
     dayDiff: 0,
+    peakPrev: null,
+    peakCurr: null,
     peakDiff: 0,
+    nightPrev: null,
+    nightCurr: null,
     nightDiff: 0,
     dayTariff: 278,
     peakTariff: 417,
@@ -78,7 +90,13 @@ function createDefaultConfig(): StationProfitConfig {
 
 const STORAGE_KEY = 'eplug.reports.profitConfig.v1';
 
-function normalizeConfig(raw: any): StationProfitConfig {
+const toNullableNum = (v: unknown): number | null => {
+  if (v === null || v === undefined || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+
+export function normalizeConfig(raw: any): StationProfitConfig {
   const def = createDefaultConfig();
   if (!raw || typeof raw !== 'object') return def;
   let splits: ProfitSplitItem[];
@@ -98,8 +116,14 @@ function normalizeConfig(raw: any): StationProfitConfig {
   return {
     useMeterCalc: Boolean(raw.useMeterCalc),
     meterCoeff: Number(raw.meterCoeff ?? 40) || 40,
+    dayPrev: toNullableNum(raw.dayPrev),
+    dayCurr: toNullableNum(raw.dayCurr),
     dayDiff: Number(raw.dayDiff) || 0,
+    peakPrev: toNullableNum(raw.peakPrev),
+    peakCurr: toNullableNum(raw.peakCurr),
     peakDiff: Number(raw.peakDiff) || 0,
+    nightPrev: toNullableNum(raw.nightPrev),
+    nightCurr: toNullableNum(raw.nightCurr),
     nightDiff: Number(raw.nightDiff) || 0,
     dayTariff: Number(raw.dayTariff ?? 278) || 278,
     peakTariff: Number(raw.peakTariff ?? 417) || 417,
@@ -134,19 +158,29 @@ export function loadProfitConfigs(): Record<string, StationProfitConfig> {
 export function collectSplitColumns(
   stations: StationReportRow[],
   configs: Record<string, StationProfitConfig>,
-): Array<{ id: string; name: string }> {
-  const seen = new Map<string, string>();
+): Array<{ id: string; name: string; percentLabel: string }> {
+  const seen = new Map<string, Set<number>>();
   for (const st of stations) {
     const cfg = configs[st.chargePointId] ?? createDefaultConfig();
     for (const s of cfg.splits) {
       const key = s.name.trim() || s.id;
-      if (!seen.has(key)) seen.set(key, key);
+      if (!seen.has(key)) seen.set(key, new Set());
+      seen.get(key)!.add(s.percent);
     }
   }
   if (seen.size === 0) {
-    for (const s of DEFAULT_SPLITS) seen.set(s.name, s.name);
+    for (const s of DEFAULT_SPLITS) {
+      seen.set(s.name, new Set([s.percent]));
+    }
   }
-  return Array.from(seen.keys()).map((name) => ({ id: name, name }));
+  return Array.from(seen.entries()).map(([name, pcts]) => {
+    const arr = Array.from(pcts);
+    const percentLabel =
+      arr.length === 1
+        ? `${arr[0]}%`
+        : `${Math.min(...arr)}–${Math.max(...arr)}%`;
+    return { id: name, name, percentLabel };
+  });
 }
 
 export function computeStationProfit(st: StationReportRow, cfg?: StationProfitConfig) {
@@ -226,12 +260,16 @@ export function ProfitAllocationTab({
   stations,
   isLoading,
   configs,
+  yearMonth,
+  isSaving,
   onSaveConfig,
 }: {
   stations: StationReportRow[];
   isLoading: boolean;
   configs: Record<string, StationProfitConfig>;
-  onSaveConfig: (stationId: string, cfg: StationProfitConfig) => void;
+  yearMonth?: string;
+  isSaving?: boolean;
+  onSaveConfig: (stationId: string, cfg: StationProfitConfig) => Promise<void> | void;
 }) {
   const [editingStation, setEditingStation] = React.useState<StationReportRow | null>(null);
   const [draft, setDraft] = React.useState<StationProfitConfig>(createDefaultConfig);
@@ -303,6 +341,20 @@ export function ProfitAllocationTab({
   const draftPreview = editingStation ? computeStationProfit(editingStation, draft) : null;
   const colSpan = 10 + splitColumns.length;
 
+  const baseFeeTitlePct = React.useMemo(() => {
+    const pcts = Array.from(new Set(rows.map((r) => r.config.baseFeePct)));
+    if (pcts.length === 0) return '1%';
+    return pcts.length === 1 ? `${pcts[0]}%` : `${Math.min(...pcts)}–${Math.max(...pcts)}%`;
+  }, [rows]);
+
+  const pureTitlePct = React.useMemo(() => {
+    const pcts = Array.from(new Set(rows.map((r) => r.purePct)));
+    if (pcts.length === 0) return '60%';
+    return pcts.length === 1 ? `${pcts[0]}%` : `${Math.min(...pcts)}–${Math.max(...pcts)}%`;
+  }, [rows]);
+
+  const fmtAmt = (n: number) => formatNumber(Math.round(n));
+
   return (
     <div className="space-y-4">
       {/* Full Station Table */}
@@ -311,20 +363,20 @@ export function ProfitAllocationTab({
           <THead>
             <tr>
               <TH className="w-10 text-center">№</TH>
-              <TH>Станц</TH>
-              <TH align="right" className="text-right">кВт·ц</TH>
+              <TH align="left" className="text-left">Станц</TH>
+              <TH align="center" className="text-center">кВт·ц</TH>
               <TH align="right" className="text-right">Орлого</TH>
-              <TH align="right" className="text-right">Суурь хураамж</TH>
+              <TH align="right" className="text-right">Суурь хураамж ({baseFeeTitlePct})</TH>
               <TH align="right" className="text-right">Нийт зардал</TH>
               <TH align="right" className="text-right">Ашиг</TH>
               {splitColumns.map((col) => (
                 <TH key={col.id} align="right" className="text-right">
-                  {col.name}
+                  {col.name} ({col.percentLabel})
                 </TH>
               ))}
-              <TH align="right" className="text-right">Цэвэр ашиг</TH>
+              <TH align="right" className="text-right">Цэвэр ашиг ({pureTitlePct})</TH>
               <TH align="right" className="text-right">Хөрөнгө ор. / Үлдэгдэл</TH>
-              <TH align="center" className="text-center w-16">Тохиргоо</TH>
+              <TH align="center" className="text-center w-16">Үйлдэл</TH>
             </tr>
           </THead>
           <TBody>
@@ -343,54 +395,43 @@ export function ProfitAllocationTab({
                     <TD align="center" className="text-xs font-mono text-[var(--color-fg-muted)]">
                       {idx + 1}
                     </TD>
-                    <TD>
+                    <TD align="left" className="text-left">
                       <div className="font-medium text-xs text-[var(--color-fg)] whitespace-nowrap">
                         {r.station.name || r.station.cpId}
                       </div>
                     </TD>
-                    <TD align="right" className="font-mono text-xs">
+                    <TD align="center" className="font-mono text-xs text-center">
                       {r.station.energyKwh.toFixed(2)}
                     </TD>
                     <TD align="right" className="font-mono text-xs font-semibold">
-                      {formatMoney(r.revenue)}
+                      {fmtAmt(r.revenue)}
                     </TD>
                     <TD align="right" className="font-mono text-xs text-[var(--color-fg-muted)]">
-                      <div>{formatMoney(r.baseFeeAmount)}</div>
-                      <div className="text-[10px]">{r.config.baseFeePct}%</div>
+                      {fmtAmt(r.baseFeeAmount)}
                     </TD>
                     <TD align="right" className="font-mono text-xs text-[var(--color-fg-muted)]">
-                      {formatMoney(r.totalCost)}
+                      {fmtAmt(r.totalCost)}
                     </TD>
                     <TD align="right" className="font-mono text-xs font-semibold text-emerald-500">
-                      {formatMoney(r.profit)}
+                      {fmtAmt(r.profit)}
                     </TD>
                     {splitColumns.map((col) => {
                       const entry = r.splitAmounts[col.name];
                       return (
                         <TD key={col.id} align="right" className="font-mono text-xs">
-                          {entry ? (
-                            <>
-                              <div>{formatMoney(entry.amount)}</div>
-                              <div className="text-[10px] text-[var(--color-fg-muted)]">
-                                {entry.percent}%
-                              </div>
-                            </>
-                          ) : (
-                            <span className="text-[var(--color-fg-subtle)]">—</span>
-                          )}
+                          {entry ? fmtAmt(entry.amount) : <span className="text-[var(--color-fg-subtle)]">—</span>}
                         </TD>
                       );
                     })}
                     <TD align="right" className="font-mono text-xs font-bold text-emerald-500">
-                      <div>{formatMoney(r.pureProfit)}</div>
-                      <div className="text-[10px] font-normal text-[var(--color-fg-muted)]">{r.purePct}%</div>
+                      {fmtAmt(r.pureProfit)}
                     </TD>
                     <TD align="right" className="font-mono text-xs">
                       {r.investment > 0 ? (
                         <div>
-                          <div>{formatMoney(r.remainingInvestment)}</div>
+                          <div>{fmtAmt(r.remainingInvestment)}</div>
                           <div className="text-[10px] text-[var(--color-fg-muted)]">
-                            Нийт {formatMoney(r.investment)}
+                            Нийт {fmtAmt(r.investment)}
                             {r.paybackMonths != null ? ` · ~${r.paybackMonths} сар` : ''}
                           </div>
                         </div>
@@ -398,44 +439,44 @@ export function ProfitAllocationTab({
                         <span className="text-[var(--color-fg-subtle)]">—</span>
                       )}
                     </TD>
-                    <TD align="center">
-                      <Button
+                    <TD align="center" className="py-1.5">
+                      <button
                         type="button"
-                        size="sm"
-                        variant="ghost"
                         onClick={(e) => {
                           e.stopPropagation();
                           openEdit(r.station);
                         }}
+                        title="Засах"
                         aria-label="Зардал ба хувь засах"
+                        className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400 hover:bg-amber-500/20 transition cursor-pointer"
                       >
                         <Pencil className="h-3.5 w-3.5" />
-                      </Button>
+                      </button>
                     </TD>
                   </TR>
                 ))}
                 <TR className="bg-[var(--color-surface-2)]/70 font-semibold">
                   <TD align="center" className="text-xs">—</TD>
-                  <TD className="text-xs">Нийт ({rows.length} станц)</TD>
-                  <TD align="right" className="font-mono text-xs">
+                  <TD align="left" className="text-xs text-left">Нийт ({rows.length} станц)</TD>
+                  <TD align="center" className="font-mono text-xs text-center">
                     {totals.energyKwh.toFixed(2)}
                   </TD>
-                  <TD align="right" className="font-mono text-xs">{formatMoney(totals.revenue)}</TD>
-                  <TD align="right" className="font-mono text-xs">{formatMoney(totals.baseFeeAmount)}</TD>
-                  <TD align="right" className="font-mono text-xs">{formatMoney(totals.totalCost)}</TD>
+                  <TD align="right" className="font-mono text-xs">{fmtAmt(totals.revenue)}</TD>
+                  <TD align="right" className="font-mono text-xs">{fmtAmt(totals.baseFeeAmount)}</TD>
+                  <TD align="right" className="font-mono text-xs">{fmtAmt(totals.totalCost)}</TD>
                   <TD align="right" className="font-mono text-xs text-emerald-500">
-                    {formatMoney(totals.profit)}
+                    {fmtAmt(totals.profit)}
                   </TD>
                   {splitColumns.map((col) => (
                     <TD key={col.id} align="right" className="font-mono text-xs">
-                      {formatMoney(totals.splitTotals[col.name] ?? 0)}
+                      {fmtAmt(totals.splitTotals[col.name] ?? 0)}
                     </TD>
                   ))}
                   <TD align="right" className="font-mono text-xs text-emerald-500">
-                    {formatMoney(totals.pureProfit)}
+                    {fmtAmt(totals.pureProfit)}
                   </TD>
                   <TD align="right" className="font-mono text-xs">
-                    {totals.investment > 0 ? formatMoney(totals.remainingInvestment) : '—'}
+                    {totals.investment > 0 ? fmtAmt(totals.remainingInvestment) : '—'}
                   </TD>
                   <TD />
                 </TR>
@@ -454,16 +495,23 @@ export function ProfitAllocationTab({
       >
         {editingStation && draftPreview && (
           <form
-            onSubmit={(e) => {
+            onSubmit={async (e) => {
               e.preventDefault();
-              onSaveConfig(editingStation.chargePointId, draft);
+              await onSaveConfig(editingStation.chargePointId, draft);
               setEditingStation(null);
             }}
             className="space-y-4"
           >
             {/* Electricity Cost Mode Toggle */}
-            <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-2)]/50 px-3 py-2">
-              <span className="text-xs font-medium">Цахилгааны зардлын горим</span>
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-2)]/50 px-3 py-2">
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-medium">Цахилгааны зардал</span>
+                {yearMonth && (
+                  <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-500">
+                    {yearMonth}
+                  </span>
+                )}
+              </div>
               <div className="inline-flex rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] p-0.5 text-xs">
                 <button
                   type="button"
@@ -525,40 +573,75 @@ export function ProfitAllocationTab({
               </div>
             ) : (
               <div className="space-y-2.5 rounded-lg border border-[var(--color-border)] p-3">
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-                  <div className="space-y-1">
-                    <label className="text-[11px] font-medium">Өдөр заалт зөрүү</label>
-                    <Input
-                      type="number"
-                      min={0}
-                      step="0.01"
-                      value={draft.dayDiff || ''}
-                      onChange={(e) => setDraft((d) => ({ ...d, dayDiff: Number(e.target.value) || 0 }))}
-                      placeholder="52.74"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <label className="text-[11px] font-medium">Оргил заалт зөрүү</label>
-                    <Input
-                      type="number"
-                      min={0}
-                      step="0.01"
-                      value={draft.peakDiff || ''}
-                      onChange={(e) => setDraft((d) => ({ ...d, peakDiff: Number(e.target.value) || 0 }))}
-                      placeholder="21.60"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <label className="text-[11px] font-medium">Шөнө заалт зөрүү</label>
-                    <Input
-                      type="number"
-                      min={0}
-                      step="0.01"
-                      value={draft.nightDiff || ''}
-                      onChange={(e) => setDraft((d) => ({ ...d, nightDiff: Number(e.target.value) || 0 }))}
-                      placeholder="25.67"
-                    />
-                  </div>
+                <div className="grid grid-cols-4 gap-2 text-[11px] font-medium text-[var(--color-fg-muted)]">
+                  <span>Шатлал</span>
+                  <span>Өмнөх заалт</span>
+                  <span>Одоогийн заалт</span>
+                  <span>Зөрүү</span>
+                </div>
+                {(
+                  [
+                    { label: 'Өдөр', prevKey: 'dayPrev', currKey: 'dayCurr', diffKey: 'dayDiff' },
+                    { label: 'Оргил', prevKey: 'peakPrev', currKey: 'peakCurr', diffKey: 'peakDiff' },
+                    { label: 'Шөнө', prevKey: 'nightPrev', currKey: 'nightCurr', diffKey: 'nightDiff' },
+                  ] as const
+                ).map(({ label, prevKey, currKey, diffKey }) => {
+                  const prevVal = draft[prevKey];
+                  const currVal = draft[currKey];
+                  const diffVal = draft[diffKey];
+                  const updateReadings = (nextPrev: number | null, nextCurr: number | null) => {
+                    setDraft((d) => {
+                      const nextDiff =
+                        nextPrev !== null && nextCurr !== null
+                          ? Math.max(0, Math.round((nextCurr - nextPrev) * 100) / 100)
+                          : d[diffKey];
+                      return {
+                        ...d,
+                        [prevKey]: nextPrev,
+                        [currKey]: nextCurr,
+                        [diffKey]: nextDiff,
+                      };
+                    });
+                  };
+                  return (
+                    <div key={diffKey} className="grid grid-cols-4 gap-2 items-center">
+                      <span className="text-xs font-medium text-[var(--color-fg)]">{label}</span>
+                      <Input
+                        type="number"
+                        min={0}
+                        step="0.01"
+                        value={prevVal ?? ''}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          updateReadings(raw === '' ? null : Number(raw), currVal);
+                        }}
+                        placeholder="Өмнөх"
+                      />
+                      <Input
+                        type="number"
+                        min={0}
+                        step="0.01"
+                        value={currVal ?? ''}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          updateReadings(prevVal, raw === '' ? null : Number(raw));
+                        }}
+                        placeholder="Одоогийн"
+                      />
+                      <Input
+                        type="number"
+                        min={0}
+                        step="0.01"
+                        value={diffVal || ''}
+                        onChange={(e) =>
+                          setDraft((d) => ({ ...d, [diffKey]: Number(e.target.value) || 0 }))
+                        }
+                        placeholder="Зөрүү"
+                      />
+                    </div>
+                  );
+                })}
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 pt-1 border-t border-[var(--color-border)]/60">
                   <div className="space-y-1">
                     <label className="text-[11px] font-medium">Коэффициент</label>
                     <Input
@@ -577,8 +660,6 @@ export function ProfitAllocationTab({
                       onChange={(e) => setDraft((d) => ({ ...d, vatPercent: Number(e.target.value) || 0 }))}
                     />
                   </div>
-                </div>
-                <div className="grid grid-cols-3 gap-2">
                   <div className="space-y-1">
                     <label className="text-[11px] text-[var(--color-fg-muted)]">Өдрийн тариф (₮)</label>
                     <Input
@@ -610,9 +691,11 @@ export function ProfitAllocationTab({
               </div>
             )}
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 items-end">
               <div className="space-y-1">
-                <label className="text-xs font-medium">Станцын суурь хураамж / QPay (%)</label>
+                <label className="block truncate text-xs font-medium" title="Станцын суурь хураамж / QPay (%)">
+                  Суурь хураамж / QPay (%)
+                </label>
                 <Input
                   type="number"
                   min={0}
@@ -623,7 +706,9 @@ export function ProfitAllocationTab({
                 />
               </div>
               <div className="space-y-1">
-                <label className="text-xs font-medium">Бусад шууд зардал / Дата сим (₮)</label>
+                <label className="block truncate text-xs font-medium" title="Бусад шууд зардал / Дата сим (₮)">
+                  Дата сим / Бусад зардал (₮)
+                </label>
                 <Input
                   type="number"
                   min={0}
@@ -633,7 +718,7 @@ export function ProfitAllocationTab({
                 />
               </div>
               <div className="space-y-1">
-                <label className="text-xs font-medium">Хөрөнгө оруулалт (₮)</label>
+                <label className="block truncate text-xs font-medium">Хөрөнгө оруулалт (₮)</label>
                 <Input
                   type="number"
                   min={0}
@@ -797,8 +882,8 @@ export function ProfitAllocationTab({
                 <Button type="button" variant="ghost" onClick={() => setEditingStation(null)}>
                   Болих
                 </Button>
-                <Button type="submit" variant="primary">
-                  Хадгалах
+                <Button type="submit" variant="primary" disabled={isSaving}>
+                  {isSaving ? 'Хадгалж байна...' : 'Хадгалах'}
                 </Button>
               </div>
             </div>

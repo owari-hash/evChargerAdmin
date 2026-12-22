@@ -75,7 +75,9 @@ import {
   ProfitAllocationTab,
   collectSplitColumns,
   computeStationProfit,
+  createDefaultConfig,
   loadProfitConfigs,
+  normalizeConfig,
   type StationProfitConfig,
 } from './profit-allocation-tab';
 
@@ -237,18 +239,94 @@ export function ReportsView({ user }: { user: SessionUser | null }) {
   const [selectedClient, setSelectedClient] = React.useState<string>(user?.clientId ?? 'all');
   const [activeTab, setActiveTab] = React.useState<TabKey>('profit');
   const [searchQuery, setSearchQuery] = React.useState<string>('');
-  const [profitConfigs, setProfitConfigs] = React.useState<Record<string, StationProfitConfig>>(() =>
+  const activeYearMonth = React.useMemo(
+    () => (range.to || range.from || toIsoDate(new Date())).slice(0, 7),
+    [range.to, range.from],
+  );
+  const [localProfitConfigs, setLocalProfitConfigs] = React.useState<Record<string, StationProfitConfig>>(() =>
     loadProfitConfigs(),
   );
-  const saveProfitConfig = React.useCallback((stationId: string, cfg: StationProfitConfig) => {
-    setProfitConfigs((prev) => {
-      const next = { ...prev, [stationId]: cfg };
+  const [savingProfitConfig, setSavingProfitConfig] = React.useState(false);
+
+  const { data: profitConfigsData, mutate: mutateProfitConfigs } = useSWR<{
+    yearMonth: string;
+    configs: Array<Record<string, unknown> & { chargePointId: string }>;
+    monthly: Array<Record<string, unknown> & { chargePointId: string }>;
+    previousReadings: Record<
+      string,
+      { yearMonth: string; dayCurr: number | null; peakCurr: number | null; nightCurr: number | null }
+    >;
+  }>(apiUrl('reports/profit-configs', { yearMonth: activeYearMonth }), fetcher, {
+    keepPreviousData: true,
+  });
+
+  const profitConfigs = React.useMemo(() => {
+    const out: Record<string, StationProfitConfig> = { ...localProfitConfigs };
+    const cfgByCp = new Map<string, Record<string, unknown>>();
+    for (const c of profitConfigsData?.configs ?? []) {
+      cfgByCp.set(c.chargePointId, c);
+    }
+    const monthlyByCp = new Map<string, Record<string, unknown>>();
+    for (const m of profitConfigsData?.monthly ?? []) {
+      monthlyByCp.set(m.chargePointId, m);
+    }
+    const prevByCp = profitConfigsData?.previousReadings ?? {};
+    const allIds = new Set<string>([
+      ...Object.keys(out),
+      ...cfgByCp.keys(),
+      ...monthlyByCp.keys(),
+      ...Object.keys(prevByCp),
+    ]);
+
+    for (const cpId of allIds) {
+      const base = cfgByCp.get(cpId) ?? out[cpId] ?? createDefaultConfig();
+      const mon = monthlyByCp.get(cpId);
+      const prev = prevByCp[cpId];
+      const merged = normalizeConfig({
+        ...base,
+        dayCost: mon ? mon.dayCost : 0,
+        eveningCost: mon ? mon.eveningCost : 0,
+        nightCost: mon ? mon.nightCost : 0,
+        dayPrev: mon ? mon.dayPrev : prev?.dayCurr ?? null,
+        dayCurr: mon ? mon.dayCurr : null,
+        dayDiff: mon ? mon.dayDiff : 0,
+        peakPrev: mon ? mon.peakPrev : prev?.peakCurr ?? null,
+        peakCurr: mon ? mon.peakCurr : null,
+        peakDiff: mon ? mon.peakDiff : 0,
+        nightPrev: mon ? mon.nightPrev : prev?.nightCurr ?? null,
+        nightCurr: mon ? mon.nightCurr : null,
+        nightDiff: mon ? mon.nightDiff : 0,
+      });
+      out[cpId] = merged;
+    }
+    return out;
+  }, [localProfitConfigs, profitConfigsData]);
+
+  const saveProfitConfig = React.useCallback(
+    async (stationId: string, cfg: StationProfitConfig) => {
+      setSavingProfitConfig(true);
+      setLocalProfitConfigs((prev) => {
+        const next = { ...prev, [stationId]: cfg };
+        try {
+          window.localStorage.setItem('eplug.reports.profitConfig.v1', JSON.stringify(next));
+        } catch {}
+        return next;
+      });
       try {
-        window.localStorage.setItem('eplug.reports.profitConfig.v1', JSON.stringify(next));
-      } catch {}
-      return next;
-    });
-  }, []);
+        await api.put(`reports/profit-configs/${stationId}`, {
+          yearMonth: activeYearMonth,
+          ...cfg,
+        });
+        await mutateProfitConfigs();
+        toast.success('Тохиргоо хадгалагдлаа');
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : 'Хадгалахад алдаа гарлаа');
+      } finally {
+        setSavingProfitConfig(false);
+      }
+    },
+    [activeYearMonth, mutateProfitConfigs],
+  );
   const [expandedStationIds, setExpandedStationIds] = React.useState<Record<string, boolean>>({});
 
   // Toggle drilldown for a specific station
@@ -1664,6 +1742,8 @@ export function ReportsView({ user }: { user: SessionUser | null }) {
             stations={stations}
             isLoading={isLoading}
             configs={profitConfigs}
+            yearMonth={activeYearMonth}
+            isSaving={savingProfitConfig}
             onSaveConfig={saveProfitConfig}
           />
         )}

@@ -72,6 +72,12 @@ import {
   type RevenueReportParams,
   type RevenueReportRecipient,
 } from '@/lib/revenue-report-excel';
+import {
+  ProfitAllocationTab,
+  computeStationProfit,
+  loadProfitConfigs,
+  type StationProfitConfig,
+} from './profit-allocation-tab';
 
 function localDate(iso: string): Date | null {
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
@@ -124,7 +130,7 @@ function lastMonthRange(): DateRange {
   };
 }
 
-type TabKey = 'stations' | 'daily' | 'connectors' | 'sessions';
+type TabKey = 'profit' | 'stations' | 'daily' | 'connectors' | 'sessions';
 
 /** Төлбөрийн хэлбэр — labels for how a session was paid. */
 const PAYMENT_METHOD_META: Record<SessionPaymentMethod, { label: string; tone: Tone }> = {
@@ -257,8 +263,20 @@ export function ReportsView({ user }: { user: SessionUser | null }) {
   const [range, setRange] = React.useState<DateRange>(currentMonthRange);
   const [selectedStation, setSelectedStation] = React.useState<string>('all');
   const [selectedClient, setSelectedClient] = React.useState<string>(user?.clientId ?? 'all');
-  const [activeTab, setActiveTab] = React.useState<TabKey>('stations');
+  const [activeTab, setActiveTab] = React.useState<TabKey>('profit');
   const [searchQuery, setSearchQuery] = React.useState<string>('');
+  const [profitConfigs, setProfitConfigs] = React.useState<Record<string, StationProfitConfig>>(() =>
+    loadProfitConfigs(),
+  );
+  const saveProfitConfig = React.useCallback((stationId: string, cfg: StationProfitConfig) => {
+    setProfitConfigs((prev) => {
+      const next = { ...prev, [stationId]: cfg };
+      try {
+        window.localStorage.setItem('eplug.reports.profitConfig.v1', JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  }, []);
   const [expandedStationIds, setExpandedStationIds] = React.useState<Record<string, boolean>>({});
 
   // Toggle drilldown for a specific station
@@ -470,13 +488,70 @@ export function ReportsView({ user }: { user: SessionUser | null }) {
     return { headers, rows, total };
   }
 
+  function getProfitExportData() {
+    const headers = [
+      '№',
+      'Станцын ID',
+      'Нэр',
+      'Цэнэглэлт',
+      'Эрчим хүч (кВт·ц)',
+      'Орлого (₮)',
+      'Нийт зардал (₮)',
+      'Ашиг (₮)',
+      'Эзэмшигч (₮)',
+      'Support (₮)',
+      'SW (₮)',
+      'Цэвэр ашиг (₮)',
+      'Хөрөнгө оруулалт (₮)',
+      'Үлдэгдэл (₮)',
+    ];
+    const computed = stations.map((st) => ({ st, ...computeStationProfit(st, profitConfigs[st.chargePointId]) }));
+    const rows = computed.map((r, i) => [
+      i + 1,
+      r.st.cpId,
+      r.st.name || r.st.cpId,
+      r.st.sessionsCount,
+      Number(r.st.energyKwh.toFixed(2)),
+      r.revenue,
+      r.totalCost,
+      r.profit,
+      r.owners,
+      r.support,
+      r.sw,
+      r.pureProfit,
+      r.investment,
+      r.remainingInvestment,
+    ]);
+    const total = [
+      'Нийт',
+      `${computed.length} станц`,
+      '',
+      sumOf(computed, (r) => r.st.sessionsCount),
+      Number(sumOf(computed, (r) => r.st.energyKwh).toFixed(2)),
+      sumOf(computed, (r) => r.revenue),
+      sumOf(computed, (r) => r.totalCost),
+      sumOf(computed, (r) => r.profit),
+      sumOf(computed, (r) => r.owners),
+      sumOf(computed, (r) => r.support),
+      sumOf(computed, (r) => r.sw),
+      sumOf(computed, (r) => r.pureProfit),
+      sumOf(computed, (r) => r.investment),
+      sumOf(computed, (r) => r.remainingInvestment),
+    ];
+    return { headers, rows, total };
+  }
+
   // Export current active tab as Excel (.xlsx)
   function exportActiveTabExcel() {
     let sheetName = 'Станцын тайлан';
     let data = getStationsExportData();
     let prefix = 'station-report';
 
-    if (activeTab === 'daily') {
+    if (activeTab === 'profit') {
+      sheetName = 'Орлого ба Ашиг';
+      data = getProfitExportData();
+      prefix = 'profit-allocation';
+    } else if (activeTab === 'daily') {
       sheetName = 'Өдрийн хөдөлгөөн';
       data = getDailyExportData();
       prefix = 'daily-report';
@@ -1478,6 +1553,19 @@ export function ReportsView({ user }: { user: SessionUser | null }) {
         <div className="flex border-b border-[var(--color-border)] px-3 sm:px-4 bg-[var(--color-surface)]/60 overflow-x-auto no-scrollbar">
           <button
             type="button"
+            onClick={() => setActiveTab('profit')}
+            className={cn(
+              'py-2.5 px-3 text-xs font-medium border-b-2 transition-colors flex items-center gap-1.5 whitespace-nowrap',
+              activeTab === 'profit'
+                ? 'border-emerald-500 text-emerald-500 font-semibold'
+                : 'border-transparent text-[var(--color-fg-muted)] hover:text-[var(--color-fg)]',
+            )}
+          >
+            <Coins className="h-3.5 w-3.5" />
+            Орлого ба Ашиг ({stations.length})
+          </button>
+          <button
+            type="button"
             onClick={() => setActiveTab('stations')}
             className={cn(
               'py-2.5 px-3 text-xs font-medium border-b-2 transition-colors flex items-center gap-1.5 whitespace-nowrap',
@@ -1602,23 +1690,27 @@ export function ReportsView({ user }: { user: SessionUser | null }) {
               size="sm"
               onClick={exportActiveTabExcel}
               disabled={
-                activeTab === 'stations'
-                  ? !rawStations.length
-                  : activeTab === 'daily'
-                    ? !daily.length
-                    : activeTab === 'connectors'
-                      ? !connectors.length
-                      : !sessions.length
+                activeTab === 'profit'
+                  ? !stations.length
+                  : activeTab === 'stations'
+                    ? !rawStations.length
+                    : activeTab === 'daily'
+                      ? !daily.length
+                      : activeTab === 'connectors'
+                        ? !connectors.length
+                        : !sessions.length
               }
               className="text-xs h-8 font-medium gap-1 bg-emerald-600 hover:bg-emerald-700 text-white"
               title={`${
-                activeTab === 'stations'
-                  ? 'Станцын тайлан'
-                  : activeTab === 'daily'
-                    ? 'Өдрийн хөдөлгөөн'
-                    : activeTab === 'connectors'
-                      ? 'Холбогч бүрээр'
-                      : 'Цэнэглэлтийн лог'
+                activeTab === 'profit'
+                  ? 'Орлого ба Ашиг'
+                  : activeTab === 'stations'
+                    ? 'Станцын тайлан'
+                    : activeTab === 'daily'
+                      ? 'Өдрийн хөдөлгөөн'
+                      : activeTab === 'connectors'
+                        ? 'Холбогч бүрээр'
+                        : 'Цэнэглэлтийн лог'
               }-г Excel (.xlsx) татах`}
             >
               <FileSpreadsheet className="h-3.5 w-3.5" />
@@ -1656,6 +1748,16 @@ export function ReportsView({ user }: { user: SessionUser | null }) {
             </Button>
           </div>
         </div>
+
+        {/* TAB 0: Орлого ба Ашиг (Profit & Investment Split across all / filtered stations) */}
+        {activeTab === 'profit' && (
+          <ProfitAllocationTab
+            stations={stations}
+            isLoading={isLoading}
+            configs={profitConfigs}
+            onSaveConfig={saveProfitConfig}
+          />
+        )}
 
         {/* TAB 1: Станцын тайлан Table with № and inline drilldown */}
         {activeTab === 'stations' && (

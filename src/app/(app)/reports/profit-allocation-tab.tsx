@@ -553,32 +553,26 @@ export function ProfitAllocationTab({
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                 <div className="space-y-1">
                   <label className="text-xs font-medium">Өдрийн зардал (₮)</label>
-                  <Input
-                    type="number"
-                    min={0}
-                    value={draft.dayCost || ''}
-                    onChange={(e) => setDraft((d) => ({ ...d, dayCost: Number(e.target.value) || 0 }))}
-                    placeholder="15000"
+                  <MoneyInput
+                    value={draft.dayCost}
+                    onChange={(v) => setDraft((d) => ({ ...d, dayCost: v }))}
+                    placeholder="15,000.00"
                   />
                 </div>
                 <div className="space-y-1">
                   <label className="text-xs font-medium">Оройн зардал (₮)</label>
-                  <Input
-                    type="number"
-                    min={0}
-                    value={draft.eveningCost || ''}
-                    onChange={(e) => setDraft((d) => ({ ...d, eveningCost: Number(e.target.value) || 0 }))}
-                    placeholder="25000"
+                  <MoneyInput
+                    value={draft.eveningCost}
+                    onChange={(v) => setDraft((d) => ({ ...d, eveningCost: v }))}
+                    placeholder="25,000.00"
                   />
                 </div>
                 <div className="space-y-1">
                   <label className="text-xs font-medium">Шөнийн зардал (₮)</label>
-                  <Input
-                    type="number"
-                    min={0}
-                    value={draft.nightCost || ''}
-                    onChange={(e) => setDraft((d) => ({ ...d, nightCost: Number(e.target.value) || 0 }))}
-                    placeholder="15000"
+                  <MoneyInput
+                    value={draft.nightCost}
+                    onChange={(v) => setDraft((d) => ({ ...d, nightCost: v }))}
+                    placeholder="15,000.00"
                   />
                 </div>
               </div>
@@ -720,24 +714,20 @@ export function ProfitAllocationTab({
                 <label className="block truncate text-xs font-medium" title="Бусад зардал (₮)">
                   Бусад зардал (₮)
                 </label>
-                <Input
-                  type="number"
-                  min={0}
-                  value={draft.extraCost || ''}
-                  onChange={(e) => setDraft((d) => ({ ...d, extraCost: Number(e.target.value) || 0 }))}
-                  placeholder="10000"
+                <MoneyInput
+                  value={draft.extraCost}
+                  onChange={(v) => setDraft((d) => ({ ...d, extraCost: v }))}
+                  placeholder="10,000.00"
                 />
               </div>
               <div className="space-y-1">
                 <label className="block truncate text-xs font-medium" title="Станцын өртөг / Хөрөнгө оруулалт (₮)">
                   Станцын өртөг (₮)
                 </label>
-                <Input
-                  type="number"
-                  min={0}
-                  value={draft.investment || ''}
-                  onChange={(e) => setDraft((d) => ({ ...d, investment: Number(e.target.value) || 0 }))}
-                  placeholder="26000000"
+                <MoneyInput
+                  value={draft.investment}
+                  onChange={(v) => setDraft((d) => ({ ...d, investment: v }))}
+                  placeholder="26,000,000.00"
                 />
               </div>
             </div>
@@ -904,6 +894,65 @@ export function ProfitAllocationTab({
         )}
       </Modal>
     </div>
+  );
+}
+
+function formatCommaDecimal(n: number): string {
+  if (!n) return '';
+  return n.toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+}
+
+function MoneyInput({
+  value,
+  onChange,
+  placeholder,
+}: {
+  value: number;
+  onChange: (n: number) => void;
+  placeholder?: string;
+}) {
+  const [focused, setFocused] = React.useState(false);
+  const [raw, setRaw] = React.useState(() => formatCommaDecimal(value));
+
+  React.useEffect(() => {
+    if (!focused) {
+      setRaw(formatCommaDecimal(value));
+    }
+  }, [value, focused]);
+
+  return (
+    <Input
+      type="text"
+      inputMode="decimal"
+      className="font-mono"
+      value={focused ? raw : formatCommaDecimal(value)}
+      placeholder={placeholder}
+      onFocus={() => {
+        setFocused(true);
+        setRaw(
+          value
+            ? value.toLocaleString('en-US', { maximumFractionDigits: 2 })
+            : '',
+        );
+      }}
+      onBlur={() => {
+        setFocused(false);
+        setRaw(formatCommaDecimal(value));
+      }}
+      onChange={(e) => {
+        const cleaned = e.target.value.replace(/[^0-9.]/g, '');
+        const parts = cleaned.split('.');
+        const intPart = parts[0] ?? '';
+        const decPart = parts.length > 1 ? `.${parts.slice(1).join('').slice(0, 2)}` : '';
+        const formattedInt = intPart ? Number(intPart).toLocaleString('en-US') : '';
+        setRaw(`${formattedInt}${decPart}`);
+        const num = Number(`${intPart}${decPart}`);
+        onChange(Number.isFinite(num) ? num : 0);
+      }}
+    />
   );
 }
 

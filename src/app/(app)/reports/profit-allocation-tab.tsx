@@ -339,7 +339,7 @@ export function ProfitAllocationTab({
   }
 
   const draftPreview = editingStation ? computeStationProfit(editingStation, draft) : null;
-  const colSpan = 10 + splitColumns.length;
+  const colSpan = 11 + splitColumns.length;
 
   const baseFeeTitlePct = React.useMemo(() => {
     const pcts = Array.from(new Set(rows.map((r) => r.config.baseFeePct)));
@@ -375,7 +375,8 @@ export function ProfitAllocationTab({
                 </TH>
               ))}
               <TH align="right" className="text-right">Цэвэр ашиг ({pureTitlePct})</TH>
-              <TH align="right" className="text-right">Хөрөнгө ор. / Үлдэгдэл</TH>
+              <TH align="right" className="text-right">Станцын өртөг</TH>
+              <TH align="right" className="text-right">Үлдэгдэл / Хугацаа</TH>
               <TH align="center" className="text-center w-16">Үйлдэл</TH>
             </tr>
           </THead>
@@ -428,11 +429,18 @@ export function ProfitAllocationTab({
                     </TD>
                     <TD align="right" className="font-mono text-xs">
                       {r.investment > 0 ? (
+                        fmtAmt(r.investment)
+                      ) : (
+                        <span className="text-[var(--color-fg-subtle)]">—</span>
+                      )}
+                    </TD>
+                    <TD align="right" className="font-mono text-xs">
+                      {r.investment > 0 ? (
                         <div>
                           <div>{fmtAmt(r.remainingInvestment)}</div>
                           <div className="text-[10px] text-[var(--color-fg-muted)]">
-                            Нийт {fmtAmt(r.investment)}
-                            {r.paybackMonths != null ? ` · ~${r.paybackMonths} сар` : ''}
+                            {r.paybackMonths != null ? `~${r.paybackMonths} сар` : '—'}
+                            {r.paybackMonthsGrowth5 != null ? ` (+5%: ~${r.paybackMonthsGrowth5} сар)` : ''}
                           </div>
                         </div>
                       ) : (
@@ -474,6 +482,9 @@ export function ProfitAllocationTab({
                   ))}
                   <TD align="right" className="font-mono text-xs text-emerald-500">
                     {fmtAmt(totals.pureProfit)}
+                  </TD>
+                  <TD align="right" className="font-mono text-xs">
+                    {totals.investment > 0 ? fmtAmt(totals.investment) : '—'}
                   </TD>
                   <TD align="right" className="font-mono text-xs">
                     {totals.investment > 0 ? fmtAmt(totals.remainingInvestment) : '—'}
@@ -706,8 +717,8 @@ export function ProfitAllocationTab({
                 />
               </div>
               <div className="space-y-1">
-                <label className="block truncate text-xs font-medium" title="Бусад шууд зардал / Дата сим (₮)">
-                  Дата сим / Бусад зардал (₮)
+                <label className="block truncate text-xs font-medium" title="Бусад зардал (₮)">
+                  Бусад зардал (₮)
                 </label>
                 <Input
                   type="number"
@@ -718,7 +729,9 @@ export function ProfitAllocationTab({
                 />
               </div>
               <div className="space-y-1">
-                <label className="block truncate text-xs font-medium">Хөрөнгө оруулалт (₮)</label>
+                <label className="block truncate text-xs font-medium" title="Станцын өртөг / Хөрөнгө оруулалт (₮)">
+                  Станцын өртөг (₮)
+                </label>
                 <Input
                   type="number"
                   min={0}

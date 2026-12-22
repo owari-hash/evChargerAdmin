@@ -226,7 +226,8 @@ export function computeStationProfit(st: StationReportRow, cfg?: StationProfitCo
   const purePct = Math.max(0, Math.round((100 - allocatedPct) * 100) / 100);
   const pureProfit = purePct <= 0 ? 0 : profit - allocatedAmount;
   const investment = Math.round(c.investment || 0);
-  const remainingInvestment = investment > 0 ? Math.max(0, investment - pureProfit) : 0;
+  const remainingInvestment =
+    investment > 0 ? Math.max(0, investment - Math.max(0, pureProfit)) : 0;
   const paybackMonths =
     investment > 0 && purePct > 0 && pureProfit > 0
       ? Math.max(1, Math.round(remainingInvestment / pureProfit))
@@ -803,25 +804,34 @@ export function ProfitAllocationTab({
                 );
               })}
               <div className="flex justify-between font-bold border-t border-[var(--color-border)] pt-1.5">
-                <span>Цэвэр ашиг ({draftPreview.purePct}%):</span>
+                <span>Станцын төлөлт / Цэвэр ашиг ({draftPreview.purePct}%):</span>
                 <span className="text-emerald-500">{formatMoney(draftPreview.pureProfit)}</span>
               </div>
+              {draftPreview.purePct <= 0 && (
+                <div className="rounded border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-[11px] font-sans text-amber-500">
+                  Хуваарилалт 100% болсон тул станцын өртөг төлөх үлдэгдэл хувь 0% байна. 60%-ийг станцын өртөгт тооцох бол &quot;Станц&quot;-ыг хуваарилалтаас хасна уу.
+                </div>
+              )}
               {draftPreview.investment > 0 && (
                 <>
                   <div className="flex justify-between text-[var(--color-fg-muted)]">
-                    <span>Хөрөнгө оруулалт үлдэгдэл:</span>
+                    <span>Станцын үлдэгдэл өртөг (зээл):</span>
                     <span>
                       {formatMoney(draftPreview.remainingInvestment)}
-                      {draftPreview.paybackMonths != null ? ` (~${draftPreview.paybackMonths} сар)` : ''}
+                      {draftPreview.paybackMonths != null
+                        ? ` (~${draftPreview.paybackMonths} сар)`
+                        : ' (ашиг сөрөг/0 тул тооцоолох боломжгүй)'}
                     </span>
                   </div>
-                  <div className="flex justify-between text-[var(--color-fg-muted)]">
-                    <span>Өдрийн ашиг / +5% өсөлттэй сар:</span>
-                    <span>
-                      {formatMoney(draftPreview.dailyPureProfit)} / {formatMoney(draftPreview.monthlyGrowth5)}
-                      {draftPreview.paybackMonthsGrowth5 != null ? ` (~${draftPreview.paybackMonthsGrowth5} сар)` : ''}
-                    </span>
-                  </div>
+                  {draftPreview.pureProfit > 0 && (
+                    <div className="flex justify-between text-[var(--color-fg-muted)]">
+                      <span>Өдрийн ашиг / +5% өсөлттэй сар:</span>
+                      <span>
+                        {formatMoney(draftPreview.dailyPureProfit)} / {formatMoney(draftPreview.monthlyGrowth5)}
+                        {draftPreview.paybackMonthsGrowth5 != null ? ` (~${draftPreview.paybackMonthsGrowth5} сар)` : ''}
+                      </span>
+                    </div>
+                  )}
                 </>
               )}
             </div>
